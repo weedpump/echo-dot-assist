@@ -179,13 +179,14 @@ static int displayd_upper(char *out, size_t outsz, const char *in)
     size_t n = 0;
     for (const unsigned char *p = (const unsigned char *)in; *p;) {
         unsigned c = *p, second = 0;
+        /* Every branch leaves room for the terminating NUL: the checks are for the bytes written plus one */
         if (c < 0x80) {
             if (c >= 'a' && c <= 'z') c -= 32;
-            if (n + 1 > outsz) return -1;
+            if (n + 2 > outsz) return -1;
             out[n++] = (char)c; p++;
         } else if (c == 0xc3 && p[1] >= 0x80 && p[1] <= 0xbf) {  /* U+00C0..U+00FF */
             if (p[1] == 0x9f) {                                  /* ß -> "SS": the map has no ẞ */
-                if (n + 2 > outsz) return -1;
+                if (n + 3 > outsz) return -1;
                 out[n++] = 'S'; out[n++] = 'S'; p += 2; continue;
             }
             if (p[1] == 0xbf) { c = 0xc5; second = 0xb8; }       /* ÿ -> Ÿ (U+0178), its glyph in the map */
@@ -193,7 +194,7 @@ static int displayd_upper(char *out, size_t outsz, const char *in)
             else if (p[1] >= 0xb1 && p[1] <= 0xb6) second = p[1] - 0x20;  /* ñ..ö */
             else if (p[1] >= 0xb8 && p[1] <= 0xbc) second = p[1] - 0x20;  /* ø..ü */
             else second = p[1];                                  /* ð ý þ and the upper half stay */
-            if (n + 2 > outsz) return -1;
+            if (n + 3 > outsz) return -1;
             out[n++] = (char)c; out[n++] = (char)second; p += 2;
         } else {
             unsigned take = c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
@@ -203,7 +204,7 @@ static int displayd_upper(char *out, size_t outsz, const char *in)
             if (take) for (unsigned j = 1; j < take; j++)
                 if ((p[j] & 0xc0) != 0x80) { take = 1; break; }
             if (!take) take = 1;
-            if (n + take > outsz) return -1;
+            if (n + take + 1 > outsz) return -1;
             memcpy(out + n, p, take); n += take; p += take;
         }
     }

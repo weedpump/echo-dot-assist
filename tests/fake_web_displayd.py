@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """DisplayD settings and text routes through the signed web page and ESPHome API."""
-import json, os, subprocess, tempfile
+import json, os, signal, subprocess, tempfile
 from aioesphomeapi import NumberInfo, SwitchInfo, SwitchState, TextInfo, TextState, VoiceAssistantEventType as Ev
 from esphome_common import ROOT, check, home_assistant, run, sync, until
 from webclient import req
@@ -97,25 +97,89 @@ async def main(e):
     check(b.set(**{"display_assist_replies": "on"}).get("applied") == 1
           and e.conf().get("display_assist_replies") == "on", "the setting is on again through the page")
     cli = ha.cli
+    va = ha.va
+    renders = lambda: len([x for x in trace() if x.startswith("render ")])
+    log = lambda: open(e.logpath).read() if e.logpath and os.path.exists(e.logpath) else ""
+
+    # A whole run: start, listening, heard, reply, spoken end, run end — the reply shows and the run closes cleanly
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
     await until(lambda: "render 17 e29880203132c2b043" in trace())
-    check("render 17 e29880203132c2b043" in trace(), f"a reply's temperature shows with its weather symbol: {trace()}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+    check("render 17 e29880203132c2b043" in trace(), f"a whole run's reply shows with its weather symbol: {trace()}")
+
+    # The question decides what a bare percentage means
+    n = renders()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist der Akkustand?"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "45 Prozent."})
     await until(lambda: "render 17 343525" in trace())
-    check("render 17 343525" in trace(), f"the question decides what a bare percentage is: {trace()}")
-    renders = lambda: len([x for x in trace() if x.startswith("render ")])
+    check("render 17 343525" in trace() and renders() == n + 1, f"the question decides what a bare percentage is: {trace()}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+
+    # A reply that states no fact shows nothing, and its run closes
     n = renders()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Ich habe das Licht eingeschaltet."})
     await sync(cli)
     check(renders() == n, f"a reply that states no fact shows nothing: {trace()}")
-    b.set(**{"display_assist_replies": "off"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+
+    # A failed request shows nothing, and the run after it shows again
+    n = renders()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "tts-error", "text": "Etwas ist schiefgelaufen."})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+    check(renders() == n, f"a failed request shows nothing: {trace()}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
+    await until(lambda: renders() == n + 1)
+    check(renders() == n + 1, f"the run after the failure shows again: {trace()}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
-    check(renders() == n, f"off, nothing shows: {trace()}")
+
+    # Off, nothing shows
+    b.set(**{"display_assist_replies": "off"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+    check(renders() == n + 1, f"off, nothing shows: {trace()}")
+
+    # A cancelled run: the action button (SIGUSR2) aborts it while Home Assistant thinks; what it still reports shows
+    # nothing.  The run after it starts at the Echo's own wake word (SIGUSR1), as every run after one does, and shows
+    # again — a cancelled run's events are dropped only until its own next start
+    check(b.set(**{"display_assist_replies": "on"}).get("applied") == 1, "the setting is on again for the cancelled run")
+    va.stopped.clear(); va.started.clear()
+    n = renders()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
+    await until(lambda: "transcript:" in log())                    # the run is in THINKING now, the press cuts it there
+    e.proc.send_signal(signal.SIGUSR2)
+    await until(lambda: va.stopped, 5)
+    check(va.stopped == [True], f"the action button aborted the run: {va.stopped}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+    check(renders() == n, f"a cancelled run's late reply shows nothing: {trace()}")
+    e.proc.send_signal(signal.SIGUSR1)
+    await until(lambda: va.started.is_set(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
+    await until(lambda: renders() == n + 1)
+    check(renders() == n + 1, f"the run after the cancelled one shows again: {trace()}")
 
 
 run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_DISPLAYD": "1", "HASSMIC_FAKE_DISPLAYD_LOG": TRACE}, log=True)

@@ -51,6 +51,7 @@ static char *last_render(size_t *timeout)
     if (!last) return NULL;
     char *p;
     if (timeout) *timeout = (size_t)strtol(last + 7, &p, 10);   /* p: the space after the timeout */
+    else p = last + 7 + strspn(last + 7, "0123456789");         /* the timeout skipped, not stored */
     p++;                                                          /* the hex starts here */
     p[strcspn(p, "\r\n")] = 0;
     size_t n = strlen(p);
@@ -118,6 +119,50 @@ int main(void)
     want("time not temperature", "Es ist zwischen 3 und 12 Uhr.", NULL, "(nothing)");
     want("empty reply", "", NULL, "(nothing)");
     want("number without unit", "Die Temperatur liegt bei 21.", NULL, "(nothing)");
+
+    /* --- the review's regressions: the degree sign, decimals, signs, subjects and negations --- */
+    want("degree sign C", "Die Temperatur ist 21°C.", NULL, "21°C");
+    want("degree sign F", "Die Temperatur ist 75°F.", NULL, "75°F");
+    want("decimal comma", "Es sind 19,5 Grad.", NULL, "19,5°C");
+    want("decimal comma humidity", "Die Luftfeuchtigkeit beträgt 45,5 Prozent.", NULL, "45,5%");
+    want("decimal point", "Es sind 19.5 Grad.", NULL, "19.5°C");
+    want("spoken minus", "Es werden minus 3 Grad.", NULL, "-3°C");
+    want("unicode minus", "Es werden \xe2\x88\x92" "3 Grad.", NULL, "-3°C");
+    want("mixed units keep their own", "20 Grad Celsius und 68 Grad Fahrenheit.", NULL, "20°C");
+    want("fahrenheit first", "68 Grad Fahrenheit und 20 Grad Celsius.", NULL, "68°F");
+    want("between sorted by value", "Zwischen 12 und 3 Grad.", NULL, "\xe2\x86\x91" "12°C \xe2\x86\x93" "3°C");
+    want("high and low without prefix", "Höchstwert 12 Grad, Tiefstwert 3 Grad.", NULL,
+         "\xe2\x86\x91" "12°C \xe2\x86\x93" "3°C");
+    want("percent subject near the number", "50 Prozent Regenwahrscheinlichkeit und 45 Prozent Luftfeuchtigkeit.", NULL, "45%");
+    want("negated rain de", "Kein Regen, 8 Grad.", NULL, "8°C");
+    want("negated rain en", "No rain, 8 degrees.", NULL, "8°C");
+    want("wind direction refused", "Die Windrichtung ist 45 Grad.", NULL, "(nothing)");
+    want("percent over 100", "Der Akku ist bei 150 Prozent.", NULL, "(nothing)");
+    want("celsius bound", "Es sind 60 Grad.", NULL, "60°C");
+    want("celsius over bound", "Es sind 61 Grad.", NULL, "(nothing)");
+    want("fahrenheit bound", "Es sind 140 Grad Fahrenheit.", NULL, "140°F");
+    want("fahrenheit over bound", "Es sind 141 Grad Fahrenheit.", NULL, "(nothing)");
+    want("digits overflow", "123456789012345678901234567890 Grad.", NULL, "(nothing)");
+    want("truncated UTF-8 beside", "\xe2\x88" " 21 Grad.", NULL, "21°C");
+
+    /* the fold's 1200 bytes: one byte less than the limit still shows, one more shows nothing */
+    {
+        char big[1400];
+        const char *tail = " Die Temperatur beträgt 21 Grad.";
+        size_t tl = strlen(tail);
+        memset(big, 'a', sizeof big);
+        memcpy(big + 1199 - tl, tail, tl); big[1199] = 0;
+        want("fold boundary fits", big, NULL, "21°C");
+        memcpy(big + 1200 - tl, tail, tl); big[1200] = 0;
+        want("fold boundary over", big, NULL, "(nothing)");
+    }
+    {
+        char probe[64];
+        if (assist_reply_extract(NULL, NULL, probe, sizeof probe) != 0) fail("null reply", "(shown)", "(nothing)");
+        probe[0] = 0;
+        if (!assist_reply_extract("Die Temperatur ist 21 Grad.", NULL, probe, sizeof probe) || strcmp(probe, "21°C"))
+            fail("null question", probe[0] ? probe : "(nothing)", "21°C");
+    }
 
     /* --- the rendering: what showed, and with which timeout --- */
     remove(logpath);

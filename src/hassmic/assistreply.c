@@ -3,17 +3,18 @@
  * for the few things the display can show as one line: a temperature with its weather symbol, a
  * day's high and low, a humidity or a battery level — in German and English.  The reading is
  * conservative on purpose: a number is only taken when the reply itself ties it to the fact (a
- * temperature needs "Grad"/"degrees"/"°" beside it, a percentage needs "Akku"/"battery" or
- * "Luftfeuchtigkeit"/"humidity" in the reply or in the question asked), so a reply about anything
- * else — a timer, a light, a recipe — shows nothing and the display keeps its clock.  What is
- * shown is only symbols, digits and the degree sign, all in devices/cheesecake/LEDSegmentConfig
- * .json's glyph map, so no uppercasing is needed here.  The extraction is a pure function, held to
- * those examples by tests/unit/assistreply_test.c. */
+ * temperature needs "Grad"/"degrees"/"°" beside it, a percentage needs its subject — "Akku"/
+ * "battery"/"Luftfeuchtigkeit"/"humidity" — near the number itself, the question asked deciding
+ * only when nothing is near it), so a reply about anything else — a timer, a light, a recipe —
+ * shows nothing and the display keeps its clock.  What is shown is only symbols, digits, the comma,
+ * the degree sign, '%' and the arrows, all in devices/cheesecake/LEDSegmentConfig.json's glyph
+ * map, so no uppercasing is needed here.  Numbers show as written: a decimal comma stays, a spoken
+ * ("minus") or Unicode minus becomes "-".  The extraction is a pure function, held to those
+ * examples by tests/unit/assistreply_test.c. */
 #include "assistreply.h"
 #include "displayd.h"
 #include <ctype.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 /* The symbols the display has for this (LEDSegmentConfig.json): ☀ ☁ ⛅ 🌧 🌨 🌩 🌬 ↑ ↓ ° % */
@@ -80,14 +81,38 @@ static int kwb(const char *hay, const char *needle)
     return 0;
 }
 
+/* Whether needle occurs in hay that a negation does not precede: "kein Regen", "keinen Regen",
+ * "ohne Regen", "nicht", "no rain", "not", "without rain" do not count as the thing named.  The
+ * negation is the word just before the occurrence (word-boundary checked on both sides); an
+ * occurrence elsewhere that nothing negates still counts. */
+static int kwn(const char *hay, const char *needle)
+{
+    static const char *const neg[] = { "kein", "keine", "keiner", "keines", "keinen", "keinem", "keins",
+                                       "ohne", "nicht", "no", "not", "without", NULL };
+    size_t nl = strlen(needle);
+    for (const char *p = hay; (p = strstr(p, needle)); p += nl) {
+        if (p != hay && isalnum((unsigned char)p[-1])) continue;
+        const char *q = p;
+        while (q > hay && q[-1] == ' ') q--;                    /* q sits before the word before it */
+        int negated = 0;
+        for (int i = 0; neg[i]; i++) {
+            size_t wl = strlen(neg[i]);
+            if (q >= hay + wl && !memcmp(q - wl, neg[i], wl) &&
+                (q - wl == hay || !isalnum((unsigned char)q[-(long)wl - 1]))) { negated = 1; break; }
+        }
+        if (!negated) return 1;
+    }
+    return 0;
+}
+
 /* The text before a number (at most 40 bytes of it): 1 when it says "high" (höchst, maximal, …),
  * 2 when it says "low" (tiefst, minimal, …), the keyword nearest the number winning, 0 when it
- * says neither. */
+ * says neither.  A keyword at the very start of the window counts too ("Höchstwert 12 Grad"). */
 static int before_kind(const char *w)
 {
     static const char *const highs[] = { "h\u00f6chst", "maximal", "maximum", "highest", "high", NULL };
     static const char *const lows[] = { "tiefst", "minimal", "minimum", "lowest", "low", NULL };
-    int best = 0; size_t bestpos = 0;
+    int best = 0; size_t bestpos = 0; int have = 0;
     for (int k = 0; k < 2; k++) {
         const char *const *list = k ? lows : highs;
         for (int i = 0; list[i]; i++) {
@@ -95,7 +120,7 @@ static int before_kind(const char *w)
             const char *p = w;
             while ((p = strstr(p, list[i]))) {
                 size_t pos = (size_t)(p - w);
-                if ((p == w || !isalnum((unsigned char)p[-1])) && pos > bestpos) { bestpos = pos; best = k + 1; }
+                if ((p == w || !isalnum((unsigned char)p[-1])) && (!have || pos > bestpos)) { bestpos = pos; best = k + 1; have = 1; }
                 p += nl;
             }
         }
@@ -103,52 +128,127 @@ static int before_kind(const char *w)
     return best;
 }
 
-/* The numbers in s: optional '-', digits, optional '.' digits.  Their text, positions, whole part
- * and whether they had a fraction; at most max.  A number too long to copy counts as far out of
- * range as anything gets. */
-static int scan_nums(const char *s, char vals[MAXNUMS][12], int *ps, int *pe, int *val, int *frac, int max)
+/* A degree number whose window names a direction or a course is no weather temperature ("Wind-
+ * richtung 270 Grad", "Kurs 45 Grad"): a whole-word keyword in the ~40 bytes before it refuses it.
+ * "wind" alone does not guard — "Windig, 10 Grad." is a temperature. */
+static int deg_guard(const char *w)
+{
+    static const char *const dirs[] = { "windrichtung", "richtung", "kompass", "compass", "azimut",
+                                        "azimuth", "course", "kurs", "bearing", "direction", "aus", NULL };
+    for (int i = 0; dirs[i]; i++)
+        if (kwb(w, dirs[i])) return 1;
+    return 0;
+}
+
+/* A percentage's subject, found near the number itself: the keyword closest to it in the ~40 bytes
+ * before it and the ~48 after it decides.  "Akku"/"Batterie"/"battery" and "Luftfeuchtigkeit"/
+ * "humidity" are subjects; "Regen"/"rain"/"Schnee"/"chance" and the rest refuse (a rain chance is
+ * no battery or humidity).  The question asked decides only when nothing is near the number, and
+ * an exclusion anywhere in the reply beats the question. */
+static int pct_subject(const char *folded, size_t ps_i, size_t pe_i, const char *asked)
+{
+    static const char *const subs[] = { "akku", "batterie", "battery", "luftfeuchtigkeit", "humidity", NULL };
+    static const char *const excl[] = { "regen", "rain", "schauer", "shower", "niederschlag", "chance",
+                                        "schnee", "snow", "gewitter", "thunder", NULL };
+    size_t prelen = ps_i < 40 ? ps_i : 40;
+    const char *pre = folded + ps_i - prelen;
+    char post[49];
+    size_t postlen = strlen(folded + pe_i); if (postlen > 48) postlen = 48;
+    memcpy(post, folded + pe_i, postlen); post[postlen] = 0;
+    int bestsub = -1; size_t bestdist = (size_t)-1;
+    for (int s = 0; s < 2; s++) {
+        const char *const *list = s ? excl : subs;
+        for (int i = 0; list[i]; i++) {
+            size_t nl = strlen(list[i]);
+            const char *p = pre;
+            while ((p = strstr(p, list[i]))) {
+                if (p == pre || !isalnum((unsigned char)p[-1])) {
+                    size_t dist = prelen - ((size_t)(p - pre) + nl);
+                    if (dist < bestdist || (dist == bestdist && s)) { bestdist = dist; bestsub = s; }
+                }
+                p += nl;
+            }
+            p = post;
+            while ((p = strstr(p, list[i]))) {
+                if (p == post || !isalnum((unsigned char)p[-1])) {
+                    size_t dist = (size_t)(p - post);
+                    if (dist < bestdist || (dist == bestdist && s)) { bestdist = dist; bestsub = s; }
+                }
+                p += nl;
+            }
+        }
+    }
+    if (bestsub == 0) return 1;
+    if (bestsub == 1) return 0;
+    /* nothing near the number: the question decides, unless the reply excludes itself anywhere */
+    for (int i = 0; excl[i]; i++) if (kw(folded, excl[i])) return 0;
+    for (int i = 0; subs[i]; i++) if (kw(asked, subs[i])) return 1;
+    return 0;
+}
+
+/* The numbers in s: a sign ('-', U+2212, or the word "minus" just before them, word-boundary
+ * checked), digits, an optional ',' or '.' and digits after it (the fraction kept as written).
+ * Their text (any sign normalized to '-'), positions, value and whether they had a fraction; at
+ * most max.  The integer part is converted with a bound: past 100000 the number counts as far out
+ * of range as anything gets (100001), never overflows a conversion. */
+static int scan_nums(const char *s, char vals[MAXNUMS][24], int *ps, int *pe, int *val, int *frac, int max)
 {
     int n = 0;
     for (const char *p = s; *p && n < max;) {
-        if ((*p >= '0' && *p <= '9') || (*p == '-' && p[1] >= '0' && p[1] <= '9')) {
-            const char *st = p;
-            if (*p == '-') p++;
-            while (*p >= '0' && *p <= '9') p++;
-            int f = 0;
-            if (*p == '.' && p[1] >= '0' && p[1] <= '9') { f = 1; p++; while (*p >= '0' && *p <= '9') p++; }
-            size_t len = (size_t)(p - st);
-            ps[n] = (int)(st - s); pe[n] = (int)(p - s); frac[n] = f;
-            if (len < sizeof vals[n]) { memcpy(vals[n], st, len); vals[n][len] = 0; val[n] = atoi(vals[n]); }
-            else { vals[n][0] = 0; val[n] = 100000; }
-            n++;
-            continue;
+        if (*p < '0' || *p > '9') { p++; continue; }
+        const char *st = p;
+        int neg = 0;
+        if (st > s && st[-1] == '-') neg = 1;                                   /* '-' right before */
+        else if (st >= s + 3 && !memcmp(st - 3, "\xe2\x88\x92", 3)) neg = 1;   /* U+2212 */
+        else {
+            const char *q = st;
+            while (q > s && q[-1] == ' ') q--;
+            if (q >= s + 5 && !memcmp(q - 5, "minus", 5) &&
+                (q - 5 == s || !isalnum((unsigned char)q[-6]))) neg = 1;       /* the word "minus" */
         }
-        p++;
+        const char *d0 = p;
+        while (*p >= '0' && *p <= '9') p++;
+        const char *d1 = p;
+        int f = 0;
+        if ((*p == ',' || *p == '.') && p[1] >= '0' && p[1] <= '9') { f = 1; p++; while (*p >= '0' && *p <= '9') p++; }
+        long v = 0; int over = 0;
+        for (const char *d = d0; d < d1; d++) { v = v * 10 + (*d - '0'); if (v > 100000) { over = 1; break; } }
+        size_t len = (size_t)(p - st) + (neg ? 1 : 0);
+        ps[n] = (int)(st - s); pe[n] = (int)(p - s); frac[n] = f;
+        if (!over && len < sizeof vals[n]) {
+            char *o = vals[n];
+            if (neg) *o++ = '-';
+            memcpy(o, st, (size_t)(p - st)); o[p - st] = 0;
+            val[n] = (int)v;
+        } else { vals[n][0] = 0; val[n] = 100001; }                            /* out of every range */
+        n++;
     }
     return n;
 }
 
-/* Whether the number at i is tied to a temperature: "°", "°C", "°F", "grad", "grade", "degree",
- * "degrees" beside it.  *unit_f gets Fahrenheit when the reply says so ("Grade Fahrenheit",
- * "°F").  Temperatures outside -60..60 are not weather and are refused. */
-static int temp_kind(const char *folded, int i, const char vals[][12], const int pe[], int *unit_f)
+/* Whether the number ending at pe_i is tied to a temperature, and in which unit: "°C"/"°F" (either
+ * case) right after it, or "grad"/"grade"/"degree"/"degrees" after it — "fahrenheit" within a few
+ * words after it (or °F) makes it Fahrenheit, never the value's height.  *is_f gets the unit of
+ * this number alone; 1 when tied, 0 when not.  Temperatures outside -60..60 Celsius (-76..140
+ * Fahrenheit) are not weather and are refused. */
+static int temp_kind(const char *folded, int pe_i, int v, int *is_f)
 {
-    const char *q = folded + pe[i];
+    const char *q = folded + pe_i;
     while (*q == ' ') q++;
     int f = 0;
     if (q[0] == '\xc2' && q[1] == '\xb0') {                          /* ° */
-        if (q[2] == 'f') f = 1;
+        if (q[2] == 'f' || q[2] == 'F') f = 1;
+        else if (q[2] == 'c' || q[2] == 'C') f = 0;
         else if (isalpha((unsigned char)q[2])) return 0;             /* ° followed by another letter: not a unit */
     } else if (!strncmp(q, "grad", 4) || !strncmp(q, "degree", 6)) {
-        /* "fahrenheit" in the few words after the number makes it Fahrenheit */
-        char tail[32];
+        /* "fahrenheit" in the few words after this number makes it Fahrenheit */
+        char tail[25];
         size_t tl = strlen(q); if (tl > sizeof tail - 1) tl = sizeof tail - 1;
         memcpy(tail, q, tl); tail[tl] = 0;
         if (kw(tail, "fahrenheit")) f = 1;
     } else return 0;
-    int v = atoi(vals[i]);
     if (f ? (v < -76 || v > 140) : (v < -60 || v > 60)) return 0;   /* Fahrenheit reads higher; both bounds are weather */
-    *unit_f = f;
+    *is_f = f;
     return 1;
 }
 
@@ -159,23 +259,27 @@ int assist_reply_extract(const char *reply, const char *question, char *out, siz
     if (!fold(folded, sizeof folded, reply)) return 0;
     if (question && *question) fold(asked, sizeof asked, question); else asked[0] = 0;
 
-    char vals[MAXNUMS][12]; int ps[MAXNUMS], pe[MAXNUMS], val[MAXNUMS], frac[MAXNUMS], used[MAXNUMS] = { 0 };
+    char vals[MAXNUMS][24]; int ps[MAXNUMS], pe[MAXNUMS], val[MAXNUMS], frac[MAXNUMS], used[MAXNUMS] = { 0 };
     int nn = scan_nums(folded, vals, ps, pe, val, frac, MAXNUMS);
 
     /* The weather symbol, the most specific first ("teilweise bewölkt" before "bewölkt", "gewitter"
-     * before "regen"): the reply's own words only. */
+     * before "regen"): the reply's own words only, and a condition a negation precedes ("kein
+     * Regen", "no rain") is no condition. */
     const char *icon = NULL;
-    if (kw(folded, "gewitter") || kw(folded, "thunder")) icon = ICON_STORM;
-    else if (kw(folded, "schnee") || kw(folded, "snow")) icon = ICON_SNOW;
-    else if (kw(folded, "regen") || kw(folded, "rain") || kw(folded, "schauer") || kw(folded, "shower")) icon = ICON_RAIN;
-    else if (kw(folded, "wind") || kw(folded, "st\u00fcrm") || kw(folded, "sturm")) icon = ICON_WIND;
-    else if (kw(folded, "teilweise bew\u00f6lkt") || kw(folded, "partly cloudy")) icon = ICON_PART;
-    else if (kw(folded, "bew\u00f6lkt") || kw(folded, "cloudy") || kw(folded, "bedeckt") || kw(folded, "overcast") ||
-             kw(folded, "tr\u00fcb") || kw(folded, "wolkig") || kw(folded, "grau") || kw(folded, "gray")) icon = ICON_CLOUD;
-    else if (kw(folded, "sonnig") || kw(folded, "sunny") || kwb(folded, "sonne") || kw(folded, "klar") || kwb(folded, "clear")) icon = ICON_SUN;
+    if (kwn(folded, "gewitter") || kwn(folded, "thunder")) icon = ICON_STORM;
+    else if (kwn(folded, "schnee") || kwn(folded, "snow")) icon = ICON_SNOW;
+    else if (kwn(folded, "regen") || kwn(folded, "rain") || kwn(folded, "schauer") || kwn(folded, "shower")) icon = ICON_RAIN;
+    else if (kwn(folded, "wind") || kwn(folded, "st\u00fcrm") || kwn(folded, "sturm")) icon = ICON_WIND;
+    else if (kwn(folded, "teilweise bew\u00f6lkt") || kwn(folded, "partly cloudy")) icon = ICON_PART;
+    else if (kwn(folded, "bew\u00f6lkt") || kwn(folded, "cloudy") || kwn(folded, "bedeckt") || kwn(folded, "overcast") ||
+             kwn(folded, "tr\u00fcb") || kwn(folded, "wolkig") || kwn(folded, "grau") || kwn(folded, "gray")) icon = ICON_CLOUD;
+    else if (kwn(folded, "sonnig") || kwn(folded, "sunny") || kwn(folded, "sonne") || kwn(folded, "klar") || kwn(folded, "clear")) icon = ICON_SUN;
 
-    /* "zwischen 3 und 12 Grad" / "between 3 and 12 degrees": one pair, the first the low. */
-    int hi_i = -1, lo_i = -1, temp_i = -1, unit_f = 0;
+    /* "zwischen 3 und 12 Grad" / "between 3 and 12 degrees": one pair.  The values decide which is
+     * the high and which the low ("zwischen 12 und 3" is the same day as "zwischen 3 und 12"), and
+     * both numbers must be in the same unit: a first number marked Celsius refuses a pair whose
+     * second says Fahrenheit, an unmarked one takes the second's unit. */
+    int hi_i = -1, lo_i = -1, temp_i = -1, temp_f = 0;
     const char *zw = strstr(folded, "zwischen ");
     if (!zw || !kw(folded, "zwischen")) zw = NULL;
     const char *bw = strstr(folded, "between ");
@@ -188,32 +292,45 @@ int assist_reply_extract(const char *reply, const char *question, char *out, siz
             if (first < 0) { first = i; continue; }
             if (second < 0) { second = i; break; }
         }
-        if (first >= 0 && second >= 0 && val[first] >= -60 && val[first] <= 60 && temp_kind(folded, second, vals, pe, &unit_f)) {
-            /* the two must be joined by "und" or "and" ("zwischen 3 und 12", "between 3 and 12") */
-            const char *gap = folded + pe[first];
-            size_t gl = (size_t)(ps[second] - pe[first]);
-            char g[64]; if (gl > sizeof g - 1) gl = sizeof g - 1;
-            memcpy(g, gap, gl); g[gl] = 0;
-            if (kw(g, "und") || kw(g, "and")) {
-                lo_i = first; hi_i = second; used[first] = used[second] = 1;
+        if (first >= 0 && second >= 0) {
+            int f1 = 0, f2 = 0;
+            int ok1 = temp_kind(folded, pe[first], val[first], &f1);
+            if (temp_kind(folded, pe[second], val[second], &f2) && (!ok1 || f1 == f2)
+                && val[first] >= (f2 ? -76 : -60) && val[first] <= (f2 ? 140 : 60)) {
+                /* the two must be joined by "und" or "and" ("zwischen 3 und 12", "between 3 and 12") */
+                const char *gap = folded + pe[first];
+                size_t gl = (size_t)(ps[second] - pe[first]);
+                char g[64]; if (gl > sizeof g - 1) gl = sizeof g - 1;
+                memcpy(g, gap, gl); g[gl] = 0;
+                if (kw(g, "und") || kw(g, "and")) {
+                    if (val[first] <= val[second]) { lo_i = first; hi_i = second; }
+                    else { lo_i = second; hi_i = first; }
+                    used[first] = used[second] = 1;
+                    temp_f = f2;
+                }
             }
         }
     }
 
-    /* Every other number tied to a temperature: high, low, or the temperature itself. */
+    /* Every other number tied to a temperature: high, low, or the temperature itself.  Each number
+     * keeps its own unit — a reply naming both Celsius and Fahrenheit shows its first temperature
+     * in that temperature's unit, not the other's. */
     for (int i = 0; i < nn && (hi_i < 0 || lo_i < 0); i++) {
-        if (used[i] || !temp_kind(folded, i, vals, pe, &unit_f)) continue;
+        if (used[i]) continue;
+        int f = 0;
+        if (!temp_kind(folded, pe[i], val[i], &f)) continue;
         char wbuf[48];
         size_t wlen = (size_t)ps[i]; if (wlen > sizeof wbuf - 1) wlen = sizeof wbuf - 1;
         memcpy(wbuf, folded + ps[i] - wlen, wlen); wbuf[wlen] = 0;   /* the window ends at the number */
+        if (deg_guard(wbuf)) continue;
         int kind = before_kind(wbuf);
-        if (kind == 1 && hi_i < 0) hi_i = i;
-        else if (kind == 2 && lo_i < 0) lo_i = i;
-        else if (kind == 0 && temp_i < 0) temp_i = i;
+        if (kind == 1 && hi_i < 0) { hi_i = i; temp_f = f; }
+        else if (kind == 2 && lo_i < 0) { lo_i = i; temp_f = f; }
+        else if (kind == 0 && temp_i < 0) { temp_i = i; temp_f = f; }
         used[i] = 1;
     }
 
-    /* A percentage: only one whose subject the reply (or the question asked) names — a battery or
+    /* A percentage: only one whose subject the reply names near the number itself — a battery or
      * the humidity.  A rain chance, a score or anything else's percentage shows nothing. */
     int pct_i = -1;
     for (int i = 0; i < nn && pct_i < 0; i++) {
@@ -222,18 +339,13 @@ int assist_reply_extract(const char *reply, const char *question, char *out, siz
         while (*q == ' ') q++;
         int is_pct = *q == '%' || !strncmp(q, "prozent", 7) || !strncmp(q, "percent", 7);
         if (!is_pct || val[i] < 0 || val[i] > 100) continue;
-        /* "luftfeuchtigkeit" and not "feuchtigkeit": the latter is a letter-inside-word match nowhere
-         * (kw refuses a letter before it) and compounds like "Niederschlagsfeuchtigkeit" would pass */
-        if (kw(folded, "akku") || kw(folded, "batterie") || kw(folded, "battery") ||
-            kw(folded, "luftfeuchtigkeit") || kw(folded, "humidity") ||
-            kw(asked, "akku") || kw(asked, "batterie") || kw(asked, "battery") ||
-            kw(asked, "luftfeuchtigkeit") || kw(asked, "humidity")) { pct_i = i; used[i] = 1; }
+        if (pct_subject(folded, (size_t)ps[i], (size_t)pe[i], asked)) { pct_i = i; used[i] = 1; }
     }
 
     /* One line: the pair, else one temperature (with its arrow when it is a high or a low), else
-     * the percentage.  Only symbols, digits and the degree sign, all in the font's map. */
+     * the percentage.  Only symbols, digits, the comma and the degree sign, all in the font's map. */
     char buf[64]; int n = 0;
-    const char *unit = unit_f ? DEGREE_F : DEGREE_C;
+    const char *unit = temp_f ? DEGREE_F : DEGREE_C;
     if (hi_i >= 0 && lo_i >= 0) {
         if (icon) n += snprintf(buf + n, sizeof buf - n, "%s ", icon);
         n += snprintf(buf + n, sizeof buf - n, ARROW_UP "%s%s " ARROW_DOWN "%s%s", vals[hi_i], unit, vals[lo_i], unit);

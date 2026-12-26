@@ -2111,6 +2111,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         }
         break;
     case EV_RUN_END:
+        stt_said[0] = 0;                                        /* the run is over: its question is not the next one's */
         if (error_ended) { error_ended = 0; break; }
         if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
         else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
@@ -2122,6 +2123,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         LOGT(LOG_REQUESTS, "pipeline: Home Assistant did not take the wake word\n");
         tts_expected = 0; wake_result("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
+        stt_said[0] = 0;                                        /* the run failed: its question is not the next one's */
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
          * Another satellite took the wake word (HA checks before WAKE_WORD_END): no failure, this reply goes on */

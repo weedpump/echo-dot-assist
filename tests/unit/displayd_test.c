@@ -116,6 +116,25 @@ int main(void)
         if (displayd_media_title(NULL, big) != -1 || last_render()) fail("too long", "(rendered)", "(refused)");
     }
 
+    /* The buffer's edge: a title of exactly 255 bytes still renders — the checks reserve the terminating NUL,
+     * so the last byte goes to out[254] and out[255] terminates it */
+    {
+        char big[256], want[256];
+        memset(big, 'a', 255); big[255] = 0;
+        memset(want, 'A', 255); want[255] = 0;
+        render_is("boundary 255", NULL, big, want);
+    }
+    /* Two bytes over that limit: refused by the caller's own length check.  (Uppercasing never
+     * lengthens a title — ß becomes "SS", two bytes for two — so displayd_upper's own checks only
+     * ever bind defensively, with room for the NUL in every branch) */
+    {
+        char big[260];
+        memset(big, 'a', 252); big[252] = '\xc3'; big[253] = '\x9f';
+        big[254] = '\xc3'; big[255] = '\x9f'; big[256] = 0;
+        remove(logpath);
+        if (displayd_media_title(NULL, big) != -1 || last_render()) fail("256-byte title", "(rendered)", "(refused)");
+    }
+
     /* Invalid UTF-8 is copied as it stands and displayd_render's validation refuses it, as always */
     {
         char bad[8] = { (char)0xff, (char)0xfe, (char)0xfd, 0, 0, 0, 0, 0 };
