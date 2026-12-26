@@ -13,10 +13,11 @@ There is no guided setup: the port goes on through **gamer-firebreak**, as the E
 into a rooted stock image. Nothing is compiled on your computer.
 
 > [!IMPORTANT]
-> **Status of this route.** gamer-firebreak's Cheesecake unlock has run once, on one Echo, on 8349, on 2026-12-16. This
-> port's runtime — the matrix display, clock, timer, music titles and Assist replies — has run on hardware. The layer
-> route *with this port*, `firebreak stock` and `firebreak unlock --check` have not yet run on a Cheesecake (see
-> [what has run](#what-has-run)). Treat your first run as a test on an Echo whose data is nothing to you.
+> **Status of this route.** gamer-firebreak's Cheesecake unlock has run once, on one Echo, on 8349, on 2026-12-16;
+> `firebreak unlock --check` and this port's runtime — the matrix display, clock, timer, music titles and Assist
+> replies — have run on hardware here as well. The layer route *with this port* and `firebreak stock` have not yet run
+> on a Cheesecake (see [what has run](#what-has-run)). Treat your first layer run as a test on an Echo whose data is
+> nothing to you.
 
 - [Read this first](#read-this-first)
 - [What you need](#what-you-need)
@@ -36,9 +37,9 @@ into a rooted stock image. Nothing is compiled on your computer.
   names on the Echo before it bakes the layer in, whatever the Echo held — so a unit on another listed build comes out
   on 8349. Keep the Echo **off Wi-Fi and out of the Alexa app** until it is rooted, so an Amazon update cannot move it
   off a build this route knows.
-- **This is gamer-firebreak's route, run once so far.** `firebreak stock`, `--check`, a layer and a second unit have
-  not run on a Cheesecake. Its [official Cheesecake guide][firebreak-guide] is the authority for the unlock itself,
-  the boot chain and every case this page only names.
+- **This is gamer-firebreak's route, run once so far.** `--check` has run here since; `firebreak stock`, a layer and a
+  second unit have not run on a Cheesecake. Its [official Cheesecake guide][firebreak-guide] is the authority for the
+  unlock itself, the boot chain and every case this page only names.
 - **Never connect +5 V to the test pads.** The Echo keeps running on its own 15 V adapter; the USB wires carry data
   and ground only.
 - **Keep the wires soldered.** They are the only way back in if both system slots are ever broken. gamer-firebreak
@@ -154,7 +155,7 @@ Amazon's OTA, asks for the Echo's power to be cut and connected again, sends the
 reads what the loader reports — including slot B's partition sizes — and sends it `reboot`. **Nothing is written to
 either slot.** If the loader does not leave USB, unplug and replug the Echo's power: it starts as before.
 
-`--check` has not yet run on a Cheesecake, so it is the first real test of your wiring and host setup.
+`--check` has run successfully on the test Echo; on yours it is the first test of your wiring and host setup.
 
 ### 5. Unlock and install with the layer
 
@@ -306,9 +307,10 @@ triggers stock, so check normal startup and `stock-online` mode during the first
 - **Once, on one Cheesecake, 2026-12-16:** gamer-firebreak's `unlock --device cheesecake` from stock 8349, without a
   layer; it rooted the Echo and its recovery, adb daemon, policy tool and UBI helper ran. The official guide's
   [what has run][firebreak-guide] has the full account.
-- **Not yet on a Cheesecake:** this port's layer route (`--overlay`), `firebreak stock` with any build, `--check`, the
-  read and write of the bootloader's raw partitions, the upgrade of a unit on launch firmware, a second unit, and the
-  route from Linux or Windows.
+- **`firebreak unlock --device cheesecake --check`** has run successfully on the test Echo here.
+- **Not yet on a Cheesecake:** this port's layer route (`--overlay`), `firebreak stock` with any build, the read and
+  write of the bootloader's raw partitions, the upgrade of a unit on launch firmware, a second unit, and the route from
+  Linux or Windows.
 - The port's update/rollback lifecycle and the ring-resource mount are in the running image; their acceptance on the
   production image remains open.
 
