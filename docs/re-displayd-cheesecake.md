@@ -799,7 +799,7 @@ The operator has confirmed display control and text rendering from the persisten
 The new editable Home Assistant text entity has host-side protocol coverage and still needs an on-device Home Assistant check.
 Event return success means local AIPC queue acceptance, not independent confirmation that DisplayD received or rendered the request.
 
-Hassmic settings expose `display_on`, `display_adaptive_brightness`, `display_brightness`, `display_text_timeout`, and `display_clock_24h` on the Lights page.
+Hassmic settings expose `display_on`, `display_adaptive_brightness`, `display_brightness`, `display_text_timeout`, `display_clock_24h`, and `display_uppercase` on the Lights page.
 The 24-hour clock toggle defaults to 12-hour mode, persists in Hassmic settings, and publishes `TimeFormatChanged("24_HOURS")` or `TimeFormatChanged("12_HOURS")`; Hassmic applies the selected value at startup and when the display is enabled.
 ESPHome exposes a `matrix_display_text` text entity for direct Home Assistant entry and retains the `matrix_display_text(text)` action for automations.
 The signed web endpoint is `POST /api/display/text` with JSON `{"text":"…"}`; all three paths use the configurable `display_text_timeout` setting.
@@ -808,9 +808,11 @@ A timeout of 0 omits APLT's `idleTimeout`, so DisplayD calculates the duration f
 Explicit text and Sendspin title renders leave DisplayD's native content arbitration in place.
 Sendspin requests metadata on the matrix model and shows `$ARTIST - $TITLE` on playback start and when either value changes; it replaces the marquee with `⏸` for two seconds when playback pauses or stops.
 A future Home Assistant media player add-on can use the same `displayd_media_title` renderer.
+The `display_uppercase` setting (on by default, Home Assistant switch `matrix_display_uppercase`) uppercases only Hassmic's own automatically generated text — the Sendspin and Bluetooth track titles today — while text entered by hand through the `matrix_display_text` entity, its action, or the signed web endpoint is rendered exactly as typed.
+The conversion is UTF-8 safe: ASCII letters and the Latin-1 letters the font map has an upper case glyph for go up (ß as "SS", since the map has no ẞ, and ÿ as Ÿ); ð, ý, þ and anything beyond Latin-1 stay unchanged, and numbers, punctuation, the degree and percent signs, arrows and the weather glyphs pass through as they are.
 Unicode code points are accepted as input, but the stock matrix font has a finite glyph set, so unsupported characters may not render as supplied.
 The display power control is a cached desired state because the adapter does not yet subscribe to an authoritative current-state property.
-The registered `displayd` host test covers settings, signed web requests, UTF-8 validation, and ESPHome entity/service framing with a fake native adapter.
+The registered `displayd` host test covers settings, signed web requests, UTF-8 validation, and ESPHome entity/service framing with a fake native adapter; the `displayd` unit test holds the uppercase conversion to the glyph map in `devices/cheesecake/LEDSegmentConfig.json`.
 The standalone on-device helper validates the production adapter's native AIPC initialization, brightness getters/setters, UTF-8 rejection, and APLT queue path, but it does not exercise Home Assistant's text entity or service against the physical device.
 
 ### Hassmic volume feedback

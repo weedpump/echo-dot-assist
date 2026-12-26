@@ -230,7 +230,7 @@ const LAYOUT = {
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS],
-    ['Matrix display', 'display_on', 'display_adaptive_brightness', 'display_brightness', 'display_clock_24h']],
+    ['Matrix display', 'display_on', 'display_adaptive_brightness', 'display_brightness', 'display_clock_24h', 'display_uppercase']],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
@@ -241,6 +241,7 @@ const HELP = {
   display_brightness: { ha: true, help: 'The manual display brightness level, from 1 to 100. It is used when adaptive brightness is off.' },
   display_text_timeout: { ha: true, help: 'How long text sent from this page or Home Assistant stays on the matrix. Choose 1–300 seconds, or 0 to let DisplayD calculate a duration from the text width.' },
   display_clock_24h: { ha: true, help: 'Shows the native clock in 24-hour format instead of 12-hour format.' },
+  display_uppercase: { ha: true, help: 'Shows text this Echo generates itself — song titles and artist names from Bluetooth or Music Assistant, and Assist replies — in capitals, which the matrix font reads better. Text you type in yourself stays as you wrote it.' },
   mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
   noise_reduction: { help: 'Takes steady background noise (fans, traffic, the dishwasher) out of what speech-to-text hears, by up to 6, 9 or 12 dB. The wake word always gets the untouched sound. Try it if commands fail in a noisy room.' },
   wake_sound: { ha: true, help: 'A tone when the Echo starts listening. Automatic plays it only when you pause after the wake word: go straight on and there is no tone, so none of its echo reaches speech-to-text; wait, and it comes about a second after the word while the Echo listens on. Speak very quietly and it may play over you, but nothing is cut off. The action button and follow-up questions keep their tone. Off keeps the sound you chose: on again, yours or Alexa\'s plays as before.' },

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """DisplayD settings and text routes through the signed web page and ESPHome API."""
 import json, os, subprocess, tempfile
-from aioesphomeapi import NumberInfo, SwitchInfo, TextInfo, TextState
+from aioesphomeapi import NumberInfo, SwitchInfo, SwitchState, TextInfo, TextState
 from esphome_common import ROOT, check, home_assistant, run, until
 from webclient import req
 
@@ -17,15 +17,18 @@ def trace():
 async def main(e):
     ha = await home_assistant(e)
     c, by = ha.cli, ha.by
-    expected = {"matrix_display", "matrix_display_adaptive_brightness", "matrix_display_brightness", "display_text_timeout", "matrix_display_24_hour_clock"}
+    expected = {"matrix_display", "matrix_display_adaptive_brightness", "matrix_display_brightness", "display_text_timeout", "matrix_display_24_hour_clock", "matrix_display_uppercase"}
     check(expected <= set(by) and isinstance(by.get("matrix_display"), SwitchInfo)
           and isinstance(by.get("matrix_display_adaptive_brightness"), SwitchInfo)
           and isinstance(by.get("matrix_display_brightness"), NumberInfo)
           and isinstance(by.get("display_text_timeout"), NumberInfo)
           and isinstance(by.get("matrix_display_24_hour_clock"), SwitchInfo)
+          and isinstance(by.get("matrix_display_uppercase"), SwitchInfo)
           and isinstance(by.get("matrix_display_text"), TextInfo)
           and by["matrix_display_text"].max_length == 255,
           f"DisplayD switches and number entities listed: {sorted(expected & set(by))}")
+    await until(lambda: ha.last(by["matrix_display_uppercase"].key, SwitchState) is True)
+    check(ha.last(by["matrix_display_uppercase"].key, SwitchState) is True, "uppercase display text is on by default")
     services = (await c.list_entities_services())[1]
     svc = next((s for s in services if s.name == "matrix_display_text"), None)
     check(svc is not None and [a.name for a in svc.args] == ["text"], f"the text action lists one text argument: {svc}")
@@ -37,7 +40,8 @@ async def main(e):
                               ("display_adaptive_brightness", "on", "adaptive 1"),
                               ("display_brightness", 73, "brightness 73 cause 2"),
                               ("display_text_timeout", 17, None),
-                              ("display_clock_24h", "on", "time_format 1")):
+                              ("display_clock_24h", "on", "time_format 1"),
+                              ("display_uppercase", "off", None)):
         result = b.set(**{name: value})
         check(result.get("applied") == 1 and e.conf().get(name) == str(value), f"{name} persisted through the signed page")
         if call: check(call in trace(), f"{name} reached the DisplayD adapter: {trace()}")
@@ -52,6 +56,9 @@ async def main(e):
           f"saved display brightness, adaptive mode and power are restored after restart: {trace()}")
     ha = await home_assistant(e)
     c = ha.cli
+    await until(lambda: ha.last(by["matrix_display_uppercase"].key, SwitchState) is False)
+    check(ha.last(by["matrix_display_uppercase"].key, SwitchState) is False,
+          "the uppercase setting stayed off after the restart")
     services = (await c.list_entities_services())[1]
     svc = next((s for s in services if s.name == "matrix_display_text"), None)
 

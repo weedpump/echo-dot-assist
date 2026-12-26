@@ -2,6 +2,7 @@
 #include "board.h"
 #include "clock.h"
 #include "displayd_native.h"
+#include "settings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,12 +169,59 @@ int displayd_render(const char *text, int timeout_seconds)
 #endif
 }
 
+/* Uppercase for the auto-generated text: ASCII, and the Latin-1 lower case letters whose upper case glyph devices/
+ * Cheesecake/LEDSegmentConfig.json has (à..ï, ñ..ö, ø..ü, ÿ as Ÿ), and ß as "SS".  Everything else is copied
+ * unchanged: ð, ý and þ have no upper case glyph in that map, the Latin Extended-A and beyond and every symbol are
+ * left as they are, and numbers, punctuation and the weather symbols must survive untouched.  Manual matrix text
+ * never goes through here.  Returns the length written, or -1 when out is too small. */
+static int displayd_upper(char *out, size_t outsz, const char *in)
+{
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)in; *p;) {
+        unsigned c = *p, second = 0;
+        if (c < 0x80) {
+            if (c >= 'a' && c <= 'z') c -= 32;
+            if (n + 1 > outsz) return -1;
+            out[n++] = (char)c; p++;
+        } else if (c == 0xc3 && p[1] >= 0x80 && p[1] <= 0xbf) {  /* U+00C0..U+00FF */
+            if (p[1] == 0x9f) {                                  /* ß -> "SS": the map has no ẞ */
+                if (n + 2 > outsz) return -1;
+                out[n++] = 'S'; out[n++] = 'S'; p += 2; continue;
+            }
+            if (p[1] == 0xbf) { c = 0xc5; second = 0xb8; }       /* ÿ -> Ÿ (U+0178), its glyph in the map */
+            else if (p[1] >= 0xa0 && p[1] <= 0xaf) second = p[1] - 0x20;  /* à..ï go up */
+            else if (p[1] >= 0xb1 && p[1] <= 0xb6) second = p[1] - 0x20;  /* ñ..ö */
+            else if (p[1] >= 0xb8 && p[1] <= 0xbc) second = p[1] - 0x20;  /* ø..ü */
+            else second = p[1];                                  /* ð ý þ and the upper half stay */
+            if (n + 2 > outsz) return -1;
+            out[n++] = (char)c; out[n++] = (char)second; p += 2;
+        } else {
+            unsigned take = c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
+            /* A truncated or malformed sequence is copied as it stands (the lead byte alone when its
+             * continuation bytes are missing or not continuation bytes): displayd_render's validation
+             * rejects it, as it always has. */
+            if (take) for (unsigned j = 1; j < take; j++)
+                if ((p[j] & 0xc0) != 0x80) { take = 1; break; }
+            if (!take) take = 1;
+            if (n + take > outsz) return -1;
+            memcpy(out + n, p, take); n += take; p += take;
+        }
+    }
+    out[n] = 0;
+    return (int)n;
+}
+
 int displayd_media_title(const char *artist, const char *title)
 {
-    char text[256]; int n;
+    char text[256], upper[256]; int n;
     if (!title || !*title) return 0;
     n = artist && *artist ? snprintf(text, sizeof text, "%s - %s", artist, title) : snprintf(text, sizeof text, "%s", title);
-    return n < 0 || n >= (int)sizeof text ? -1 : displayd_render(text, 0);
+    if (n < 0 || n >= (int)sizeof text) return -1;
+    if (settings_display_uppercase()) {
+        if (displayd_upper(upper, sizeof upper, text) < 0) return -1;
+        strcpy(text, upper);
+    }
+    return displayd_render(text, 0);
 }
 
 int displayd_timer_set(long long left_ms)
