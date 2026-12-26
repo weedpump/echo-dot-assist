@@ -11,7 +11,8 @@ The generic ext4 installer refuses this mode; the normal release workflow builds
 The layer places runtime files under `/system/hassmic`, imports `init.hassmic.rc`, and pins the stock base to 8349 from `FIRMWARE_FILE`.
 Cheesecake stores its persistent ring set under `/data/local/hassmic/leds/etc`; the bootstrap exports that path as `HASSMIC_LED_ROOT` so ring generation and status use its saved stock config and digest.
 `devices/cheesecake/LEDSegmentConfig.json` is an optional profile asset; when present, the bundle validates its JSON syntax and the overlay installs it at `/system/hassmic/LEDSegmentConfig.json`.
-The boot helper mounts the active bundle's file over `/system/etc/LEDSegmentConfig.json` and restarts DisplayD; when the active bundle omits the file, it unmounts the override and stock's map is used.
+It is hassmic's own map: beside the letters and symbols it holds the fog glyph U+1F32B (three staggered dotted lines, five rows, column-major) so Assist replies can show fog, which the stock map lacks.
+The boot helper mounts the active bundle's file over `/system/etc/LEDSegmentConfig.json` and restarts DisplayD; when the active bundle omits the file, it unmounts the override and stock's map is used, so every update carries and installs the map it was built with.
 The optional source file is not generated in this repository, so edit or replace it directly to update the map.
 
 For a device that must start from stock 8349, use Firebreak's restore command first, then unlock with the release's `hassmic-cheesecake-overlay.zip`:

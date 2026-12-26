@@ -6,9 +6,10 @@
  * temperature needs "Grad"/"degrees"/"°" beside it, a percentage needs its subject — "Akku"/
  * "battery"/"Luftfeuchtigkeit"/"humidity" — near the number itself, the question asked deciding
  * only when nothing is near it), so a reply about anything else — a timer, a light, a recipe —
- * shows nothing and the display keeps its clock.  What is shown is only symbols, digits, the comma,
+ * shows nothing and the display keeps its clock.  What is shown is only symbols, digits, the point,
  * the degree sign, '%' and the arrows, all in devices/cheesecake/LEDSegmentConfig.json's glyph
- * map, so no uppercasing is needed here.  Numbers show as written: a decimal comma stays, a spoken
+ * map, so no uppercasing is needed here.  Numbers show as written but for a decimal comma, which
+ * becomes a point (the font has it, and one form reads the same in German and English); a spoken
  * ("minus") or Unicode minus becomes "-".  The extraction is a pure function, held to those
  * examples by tests/unit/assistreply_test.c. */
 #include "assistreply.h"
@@ -17,7 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* The symbols the display has for this (LEDSegmentConfig.json): ☀ ☁ ⛅ 🌧 🌨 🌩 🌬 ↑ ↓ ° % */
+/* The symbols the display has for this (LEDSegmentConfig.json): ☀ ☁ ⛅ 🌧 🌨 🌩 🌬 🌫 ↑ ↓ ° % */
 #define ICON_PART  "\xe2\x9b\x85"     /* ⛅ partly cloudy */
 #define ICON_SUN   "\xe2\x98\x80"     /* ☀ */
 #define ICON_CLOUD "\xe2\x98\x81"     /* ☁ */
@@ -25,6 +26,7 @@
 #define ICON_SNOW  "\xf0\x9f\x8c\xa8" /* 🌨 */
 #define ICON_STORM "\xf0\x9f\x8c\xa9" /* 🌩 */
 #define ICON_WIND  "\xf0\x9f\x8c\xac" /* 🌬 */
+#define ICON_FOG   "\xf0\x9f\x8c\xab" /* 🌫 U+1F32B, the map's own fog glyph */
 #define ARROW_UP   "\xe2\x86\x91"     /* ↑ */
 #define ARROW_DOWN "\xe2\x86\x93"     /* ↓ */
 #define DEGREE_C   "\xc2\xb0" "C"     /* split: the hex escape would swallow the C */
@@ -205,12 +207,12 @@ static int pct_subject(const char *folded, size_t ps_i, size_t pe_i, const char 
 }
 
 /* The numbers in s: a sign ('-', U+2212, or the word "minus" just before them, word-boundary
- * checked), digits, an optional ',' or '.' and digits after it (the fraction kept as written).
- * Their text (any sign normalized to '-'), positions, value and whether they had a fraction; at
- * most max.  The value is signed and fractional, so sorting and bounds see what the text says
- * ("-8" sorts below "-2", "3,9" above "3,1", "100,9" over 100) while the text stays as written for
- * display.  The integer part is converted with a bound: past 100000 the number counts as far out
- * of range as anything gets (100001), never overflows a conversion. */
+ * checked), digits, an optional ',' or '.' and digits after it (the fraction kept, its mark
+ * normalized to '.').  Their text (any sign normalized to '-'), positions, value and whether they
+ * had a fraction; at most max.  The value is signed and fractional, so sorting and bounds see what
+ * the text says ("-8" sorts below "-2", "3,9" above "3,1", "100,9" over 100) while the text stays
+ * as written for display.  The integer part is converted with a bound: past 100000 the number
+ * counts as far out of range as anything gets (100001), never overflows a conversion. */
 static int scan_nums(const char *s, char vals[MAXNUMS][24], int *ps, int *pe, double *val, int *frac, int max)
 {
     int n = 0;
@@ -243,7 +245,8 @@ static int scan_nums(const char *s, char vals[MAXNUMS][24], int *ps, int *pe, do
         if (!over && len < sizeof vals[n]) {
             char *o = vals[n];
             if (neg) *o++ = '-';
-            memcpy(o, st, (size_t)(p - st)); o[p - st] = 0;
+            for (const char *d = st; d < p; d++) *o++ = *d == ',' ? '.' : *d;   /* one decimal mark on the display */
+            *o = 0;
             val[n] = v;
         } else { vals[n][0] = 0; val[n] = 100001; }                            /* out of every range */
         n++;
@@ -292,12 +295,15 @@ int assist_reply_extract(const char *reply, const char *question, char *out, siz
 
     /* The weather symbol, the most specific first ("teilweise bewölkt" before "bewölkt", "gewitter"
      * before "regen"): the reply's own words only, and a condition a negation precedes ("kein
-     * Regen", "no rain") is no condition. */
+     * Regen", "no rain") is no condition.  Fog comes before the generic cloudy words: "neblig und
+     * bewölkt" is fog, and "Nebel" covers "Nebelbildung", "fog" "foggy", "mist" "misty". */
     const char *icon = NULL;
     if (kwn(folded, "gewitter") || kwn(folded, "thunder")) icon = ICON_STORM;
     else if (kwn(folded, "schnee") || kwn(folded, "snow")) icon = ICON_SNOW;
     else if (kwn(folded, "regen") || kwn(folded, "rain") || kwn(folded, "schauer") || kwn(folded, "shower")) icon = ICON_RAIN;
     else if (kwn(folded, "wind") || kwn(folded, "st\u00fcrm") || kwn(folded, "sturm")) icon = ICON_WIND;
+    else if (kwn(folded, "nebel") || kwn(folded, "neblig") || kwn(folded, "dunstig") ||
+             kwn(folded, "fog") || kwn(folded, "mist")) icon = ICON_FOG;
     else if (kwn(folded, "teilweise bew\u00f6lkt") || kwn(folded, "partly cloudy")) icon = ICON_PART;
     else if (kwn(folded, "bew\u00f6lkt") || kwn(folded, "cloudy") || kwn(folded, "bedeckt") || kwn(folded, "overcast") ||
              kwn(folded, "tr\u00fcb") || kwn(folded, "wolkig") || kwn(folded, "grau") || kwn(folded, "gray")) icon = ICON_CLOUD;

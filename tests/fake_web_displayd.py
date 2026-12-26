@@ -122,6 +122,17 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
 
+    # A German decimal comma shows as a point, and fog has the map's own glyph: "🌫 5.5°C"
+    n = renders()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Es ist neblig bei 5,5 Grad."})
+    await until(lambda: "render 17 f09f8cab20352e35c2b043" in trace())
+    check("render 17 f09f8cab20352e35c2b043" in trace() and renders() == n + 1,
+          f"fog with a normalized decimal shows: {trace()}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+
     # A reply that states no fact shows nothing, and its run closes
     n = renders()
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)

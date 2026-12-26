@@ -123,8 +123,8 @@ int main(void)
     /* --- the review's regressions: the degree sign, decimals, signs, subjects and negations --- */
     want("degree sign C", "Die Temperatur ist 21°C.", NULL, "21°C");
     want("degree sign F", "Die Temperatur ist 75°F.", NULL, "75°F");
-    want("decimal comma", "Es sind 19,5 Grad.", NULL, "19,5°C");
-    want("decimal comma humidity", "Die Luftfeuchtigkeit beträgt 45,5 Prozent.", NULL, "45,5%");
+    want("decimal comma", "Es sind 19,5 Grad.", NULL, "19.5°C");
+    want("decimal comma humidity", "Die Luftfeuchtigkeit beträgt 45,5 Prozent.", NULL, "45.5%");
     want("decimal point", "Es sind 19.5 Grad.", NULL, "19.5°C");
     want("spoken minus", "Es werden minus 3 Grad.", NULL, "-3°C");
     want("unicode minus", "Es werden \xe2\x88\x92" "3 Grad.", NULL, "-3°C");
@@ -149,7 +149,7 @@ int main(void)
     want("negative pair sorted", "Zwischen -8 und -2 Grad.", NULL,
          "\xe2\x86\x91" "-2°C \xe2\x86\x93" "-8°C");
     want("fractional pair sorted", "Zwischen 3,9 und 3,1 Grad.", NULL,
-         "\xe2\x86\x91" "3,9°C \xe2\x86\x93" "3,1°C");
+         "\xe2\x86\x91" "3.9°C \xe2\x86\x93" "3.1°C");
     want("negative percentage", "Akkustand -5 Prozent.", NULL, "(nothing)");
     want("fractional percentage over 100", "Luftfeuchtigkeit 100,9 Prozent.", NULL, "(nothing)");
     want("unit stays with its number", "20 Grad, 68 Grad Fahrenheit.", NULL, "20°C");
@@ -161,6 +161,19 @@ int main(void)
     want("aus is no direction", "Die Temperatur aus dem Büro beträgt 21°C.", NULL, "21°C");
     want("humidity after a rain chance",
          "Die Regenwahrscheinlichkeit beträgt 40 Prozent und die Luftfeuchtigkeit 70 Prozent.", NULL, "70%");
+
+    /* --- the hardware tests' regressions: one decimal mark on the display, fog with its own glyph --- */
+    want("decimal comma becomes a point", "Es sind 22,3 Grad.", NULL, "22.3°C");
+    want("decimal comma stays precise", "Die Luftfeuchtigkeit beträgt 45,75 Prozent.", NULL, "45.75%");
+    want("fog", "Es ist neblig bei 5 Grad.", NULL, "\xf0\x9f\x8c\xab 5°C");
+    want("fog noun", "Nebel, 4 Grad.", NULL, "\xf0\x9f\x8c\xab 4°C");
+    want("fog formation", "Nebelbildung bei 3 Grad.", NULL, "\xf0\x9f\x8c\xab 3°C");
+    want("hazy", "Dunstig bei 6 Grad.", NULL, "\xf0\x9f\x8c\xab 6°C");
+    want("en foggy", "Foggy with 5 degrees.", NULL, "\xf0\x9f\x8c\xab 5°C");
+    want("en misty", "It is misty at 7 degrees.", NULL, "\xf0\x9f\x8c\xab 7°C");
+    want("fog before cloudy", "Neblig und bewölkt bei 5 Grad.", NULL, "\xf0\x9f\x8c\xab 5°C");
+    want("negated fog de", "Kein Nebel, 8 Grad.", NULL, "8°C");
+    want("negated fog en", "No fog, 8 degrees.", NULL, "8°C");
 
     /* the fold's 1200 bytes: one byte less than the limit still shows, one more shows nothing */
     {
