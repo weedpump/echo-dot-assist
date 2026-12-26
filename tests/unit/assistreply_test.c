@@ -1,0 +1,147 @@
+/* assistreply.c: the Assist reply's facts on the Cheesecake matrix display (the display_assist_replies
+ * setting).  The extraction is held to the glyphs devices/cheesecake/LEDSegmentConfig.json has — temperatures with
+ * their weather symbol, a day's high and low, a humidity or battery level, in German and English — and to being
+ * conservative: a reply that does not plainly state one of those shows nothing, so a number from an unrelated
+ * answer never reaches the display.  The rendering half is checked through the fake DisplayD log
+ * (HASSMIC_FAKE_DISPLAYD_LOG) for its exact bytes and timeout. */
+#include "assistreply.h"
+#include "board.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+const struct board board = { .displayd = 1 };          /* the test stands in for a Cheesecake */
+int clock_zone_info(char *zone, size_t cap, const char **how, char cc[3][3]) { (void)zone; (void)cap; (void)how; (void)cc; return -1; }
+int settings_display_uppercase(void) { return 0; }    /* never reached: the extraction emits no letters to uppercase */
+
+static char logpath[64];
+static int fails;
+
+static void fail(const char *what, const char *got, const char *want)
+{
+    fails++;
+    printf("FAIL %s: got \"%s\" want \"%s\"\n", what, got, want);
+}
+
+/* What the extraction says for a reply (and the question asked), or "(nothing)". */
+static const char *extract(const char *reply, const char *question)
+{
+    static char out[64];
+    out[0] = 0;
+    if (!assist_reply_extract(reply, question, out, sizeof out)) return "(nothing)";
+    return out;
+}
+
+static void want(const char *what, const char *reply, const char *question, const char *expected)
+{
+    const char *got = extract(reply, question);
+    if (strcmp(got, expected)) fail(what, got, expected);
+}
+
+/* The last render line's decoded text and timeout, or NULL when nothing was rendered. */
+static char *last_render(size_t *timeout)
+{
+    FILE *f = fopen(logpath, "rb");
+    if (!f) return NULL;
+    char line[1024], *last = NULL;
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, "render ", 7)) { free(last); last = strdup(line); }   /* the newest line wins */
+    fclose(f);
+    if (!last) return NULL;
+    char *p;
+    if (timeout) *timeout = (size_t)strtol(last + 7, &p, 10);   /* p: the space after the timeout */
+    p++;                                                          /* the hex starts here */
+    p[strcspn(p, "\r\n")] = 0;
+    size_t n = strlen(p);
+    if (n % 2) { free(last); return NULL; }
+    char *out = malloc(n / 2 + 1), *o = out;
+    for (size_t i = 0; i < n; i += 2) {
+        int hi = p[i] > '9' ? (p[i] & 15) + 9 : p[i] - '0';
+        int lo = p[i + 1] > '9' ? (p[i + 1] & 15) + 9 : p[i + 1] - '0';
+        *o++ = (char)(hi * 16 + lo);
+    }
+    *o = 0;
+    free(last);
+    return out;
+}
+
+int main(void)
+{
+    snprintf(logpath, sizeof logpath, "/tmp/assistreply_test.%d.log", (int)getpid());
+    setenv("HASSMIC_FAKE_DISPLAYD", "1", 1);
+    setenv("HASSMIC_FAKE_DISPLAYD_LOG", logpath, 1);
+
+    /* --- the extraction: German --- */
+    want("plain temperature", "Die Temperatur beträgt 21 Grad.", NULL, "21°C");
+    want("negative", "Es werden -3 Grad.", NULL, "-3°C");
+    want("sunny", "Heute ist es sonnig mit 12 Grad.", NULL, "\u2600 12°C");
+    want("cloudy", "Bewölkt bei 7 Grad.", NULL, "\u2601 7°C");
+    want("rain", "Regen und 8 Grad.", NULL, "\xf0\x9f\x8c\xa7 8°C");
+    want("snow", "Schnee, -2 Grad.", NULL, "\xf0\x9f\x8c\xa8 -2°C");
+    want("partly cloudy", "Teilweise bewölkt, 12 Grad.", NULL, "\xe2\x9b\x85 12°C");
+    want("storm", "Gewitter bei 15 Grad.", NULL, "\xf0\x9f\x8c\xa9 15°C");
+    want("wind", "Windig, 10 Grad.", NULL, "\xf0\x9f\x8c\xac 10°C");
+    want("high and low by name", "Die Höchsttemperatur wird 12 Grad und die Tiefsttemperatur 3 Grad.", NULL,
+         "\xe2\x86\x91" "12°C \xe2\x86\x93" "3°C");
+    want("high and low, sunny", "Sonnig. Höchstwert 12 Grad, Tiefstwert 3 Grad.", NULL,
+         "\u2600 \xe2\x86\x91" "12°C \xe2\x86\x93" "3°C");
+    want("between", "Zwischen 3 und 12 Grad.", NULL, "\xe2\x86\x91" "12°C \xe2\x86\x93" "3°C");
+    want("humidity", "Die Luftfeuchtigkeit beträgt 45 Prozent.", NULL, "45%");
+    want("battery", "Der Akku ist bei 45 Prozent.", NULL, "45%");
+    want("celsius spelled out", "Es sind 21 Grad Celsius.", NULL, "21°C");
+    want("fahrenheit named", "Die Temperatur sind 75 Grade Fahrenheit.", NULL, "75°F");
+
+    /* --- the extraction: English --- */
+    want("en plain", "It is 21 degrees outside.", NULL, "21°C");
+    want("en degree singular", "The temperature is 21 degree.", NULL, "21°C");
+    want("en sunny high", "Sunny with a high of 12 degrees.", NULL, "\u2600 \xe2\x86\x91" "12°C");
+    want("en high and low", "The high today is 12 degrees and the low is 3 degrees.", NULL,
+         "\xe2\x86\x91" "12°C \xe2\x86\x93" "3°C");
+    want("en between", "Between 3 and 12 degrees.", NULL, "\xe2\x86\x91" "12°C \xe2\x86\x93" "3°C");
+    want("en humidity", "The humidity is 45 percent.", NULL, "45%");
+    want("en battery", "The battery is at 45 percent.", NULL, "45%");
+    want("en cloudy rain", "Cloudy with rain at 8 degrees.", NULL, "\xf0\x9f\x8c\xa7 8°C");
+
+    /* --- the question decides what a bare percentage means --- */
+    want("question battery", "45 Prozent.", "Wie ist der Akkustand?", "45%");
+    want("question humidity", "45%.", "Wie hoch ist die Luftfeuchtigkeit?", "45%");
+    want("question unrelated", "45 Prozent.", "Wann kommt der Bus?", "(nothing)");
+
+    /* --- conservative: nothing the reply does not plainly state --- */
+    want("no numbers", "Ich habe das Licht eingeschaltet.", NULL, "(nothing)");
+    want("timer", "Der Timer ist gestellt.", NULL, "(nothing)");
+    want("unrelated number", "Über 100 Menschen waren da.", NULL, "(nothing)");
+    want("out of range", "Die Temperatur beträgt 120 Grad.", NULL, "(nothing)");
+    want("rain chance only", "Es gibt 20 Prozent Regen.", NULL, "(nothing)");
+    want("percent chance of rain en", "There is a 30 percent chance of rain.", NULL, "(nothing)");
+    want("time not temperature", "Es ist zwischen 3 und 12 Uhr.", NULL, "(nothing)");
+    want("empty reply", "", NULL, "(nothing)");
+    want("number without unit", "Die Temperatur liegt bei 21.", NULL, "(nothing)");
+
+    /* --- the rendering: what showed, and with which timeout --- */
+    remove(logpath);
+    if (assist_reply_render("Die Temperatur beträgt 21 Grad.", NULL, 17) != 1) fail("render temperature", "(not rendered)", "21°C");
+    {
+        size_t timeout = 0;
+        char *got = last_render(&timeout);
+        if (!got || strcmp(got, "21°C") || timeout != 17) fail("render temperature bytes", got ? got : "(nothing)", "21°C with timeout 17");
+        free(got);
+    }
+    remove(logpath);
+    if (assist_reply_render("Ich habe das Licht eingeschaltet.", NULL, 17) != 0) fail("render nothing", "(rendered)", "(nothing)");
+    if (last_render(NULL)) fail("render nothing log", "(rendered)", "(nothing)");
+    remove(logpath);
+    if (assist_reply_render("Zwischen 3 und 12 Grad, sonnig.", NULL, 0) != 1) fail("render pair", "(not rendered)", "\u2600 \u219112\u00b0C \u21933\u00b0C");
+    {
+        size_t timeout = 99;
+        char *got = last_render(&timeout);
+        if (!got || strcmp(got, "\u2600 \u219112\u00b0C \u21933\u00b0C") || timeout != 0) fail("render pair bytes", got ? got : "(nothing)", "sunny pair with timeout 0");
+        free(got);
+    }
+
+    remove(logpath);
+    if (fails) { printf("%d failures\n", fails); return 1; }
+    printf("ok\n");
+    return 0;
+}

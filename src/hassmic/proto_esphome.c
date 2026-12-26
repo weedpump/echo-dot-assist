@@ -90,6 +90,7 @@
 #include "ringlive.h"
 #include "screen.h"
 #include "displayd.h"
+#include "assistreply.h"
 #include "board.h"
 #include "core.h"
 #include "esphome_api.h"
@@ -185,7 +186,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
        KEY_DISPLAY_ON, KEY_DISPLAY_ADAPTIVE, KEY_DISPLAY_LEVEL, KEY_DISPLAY_TEXT_TIMEOUT, KEY_DISPLAY_RENDER_TEXT, KEY_DISPLAY_CLOCK_24H,
-       KEY_PRIVACY_ENGAGE, KEY_DISPLAY_UPPERCASE };
+       KEY_PRIVACY_ENGAGE, KEY_DISPLAY_UPPERCASE, KEY_DISPLAY_ASSIST_REPLIES };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -221,6 +222,9 @@ static int stt_run;                     /* lock held: the run asked for starts a
 static char tts_url[HTTP_URL_MAX];      /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
 static char display_text[256];          /* last text sent to DisplayD; Home Assistant's text entity state */
+static char stt_said[1024];             /* lock held: what was asked this run (EV_STT_END's text), for the Assist
+                                         * reply's reading (assistreply.c): a bare "45 Prozent" only means a battery
+                                         * or a humidity when the question said so */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
 static void home_state(const char *attr, const char *v);
@@ -684,6 +688,7 @@ static void send_setting(int key)       /* lock held */
     case KEY_DISPLAY_RENDER_TEXT: { PB(t, 320); pb_fixed32(&t, 1, key); pb_str(&t, 2, display_text); send_state(TEXT_STATE, &t); } break;
     case KEY_DISPLAY_CLOCK_24H: pb_uint(&b, 2, settings_get(settings_find("display_clock_24h"))); send_state(SWITCH_STATE, &b); break;
     case KEY_DISPLAY_UPPERCASE: pb_uint(&b, 2, settings_get(settings_find("display_uppercase"))); send_state(SWITCH_STATE, &b); break;
+    case KEY_DISPLAY_ASSIST_REPLIES: pb_uint(&b, 2, settings_get(settings_find("display_assist_replies"))); send_state(SWITCH_STATE, &b); break;
     case KEY_BT_OUT_SEARCH: if (ble_present()) { pb_uint(&b, 2, a2dp_out_searching()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT: if (ble_present()) { pb_uint(&b, 2, a2dp_out_enabled()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT_DELAY: if (ble_present()) { pb_float(&b, 2, a2dp_out_delay(-1)); send_state(NUMBER_STATE, &b); } break;
@@ -783,7 +788,7 @@ static void send_light_states(void)     /* lock held */
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
     send_setting(KEY_LIVE_DESIGN);
     send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST);
-    send_setting(KEY_DISPLAY_ON); send_setting(KEY_DISPLAY_ADAPTIVE); send_setting(KEY_DISPLAY_LEVEL); send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_CLOCK_24H); send_setting(KEY_DISPLAY_UPPERCASE);
+    send_setting(KEY_DISPLAY_ON); send_setting(KEY_DISPLAY_ADAPTIVE); send_setting(KEY_DISPLAY_LEVEL); send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_CLOCK_24H); send_setting(KEY_DISPLAY_UPPERCASE); send_setting(KEY_DISPLAY_ASSIST_REPLIES);
 }
 
 static void send_light_entities(void)
@@ -871,6 +876,8 @@ static void send_light_entities(void)
           pb_str(&b, 5, "mdi:clock-time-four-outline"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
         { PB(b, 160); pb_str(&b, 1, "matrix_display_uppercase"); pb_fixed32(&b, 2, KEY_DISPLAY_UPPERCASE); pb_str(&b, 3, "Uppercase display text");
           pb_str(&b, 5, "mdi:format-letter-case"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "matrix_display_assist_replies"); pb_fixed32(&b, 2, KEY_DISPLAY_ASSIST_REPLIES); pb_str(&b, 3, "Show Assist replies");
+          pb_str(&b, 5, "mdi:comment-quote-outline"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
         { PB(b, 160); pb_str(&b, 1, "matrix_display_brightness"); pb_fixed32(&b, 2, KEY_DISPLAY_LEVEL); pb_str(&b, 3, "Display brightness");
           pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 1); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
           pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
@@ -924,7 +931,7 @@ static int listed(int key)
     case KEY_AUDIO_JACK: return jack_present() && settings_on("audio_jack");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
-    case KEY_DISPLAY_ON: case KEY_DISPLAY_ADAPTIVE: case KEY_DISPLAY_LEVEL: case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_CLOCK_24H: case KEY_DISPLAY_UPPERCASE:
+    case KEY_DISPLAY_ON: case KEY_DISPLAY_ADAPTIVE: case KEY_DISPLAY_LEVEL: case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_CLOCK_24H: case KEY_DISPLAY_UPPERCASE: case KEY_DISPLAY_ASSIST_REPLIES:
         return settings_find("display_on") != NULL;
     case KEY_PRIVACY_ENGAGE: return board.privacy_enable != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
@@ -1326,9 +1333,10 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         snprintf(v, sizeof v, "%d", n < lo ? lo : n > 100 ? 100 : n);
         settings_set(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust", v, e, sizeof e); return;
     }
-    else if (type == SWITCH_COMMAND && (key == KEY_DISPLAY_ON || key == KEY_DISPLAY_ADAPTIVE || key == KEY_DISPLAY_CLOCK_24H || key == KEY_DISPLAY_UPPERCASE) && listed(key)) {
+    else if (type == SWITCH_COMMAND && (key == KEY_DISPLAY_ON || key == KEY_DISPLAY_ADAPTIVE || key == KEY_DISPLAY_CLOCK_24H || key == KEY_DISPLAY_UPPERCASE || key == KEY_DISPLAY_ASSIST_REPLIES) && listed(key)) {
         const char *name = key == KEY_DISPLAY_ON ? "display_on" : key == KEY_DISPLAY_ADAPTIVE ? "display_adaptive_brightness" :
-                           key == KEY_DISPLAY_CLOCK_24H ? "display_clock_24h" : "display_uppercase";
+                           key == KEY_DISPLAY_CLOCK_24H ? "display_clock_24h" : key == KEY_DISPLAY_UPPERCASE ? "display_uppercase" :
+                           "display_assist_replies";
         char e[100]; settings_set(name, on ? "on" : "off", e, sizeof e); return;
     }
     else if (type == NUMBER_COMMAND && (key == KEY_DISPLAY_LEVEL || key == KEY_DISPLAY_TEXT_TIMEOUT) && listed(key)) {
@@ -2064,7 +2072,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
-    if (type == EV_RUN_START) error_ended = tts_streamed = 0;
+    if (type == EV_RUN_START) { error_ended = tts_streamed = 0; stt_said[0] = 0; }   /* a new run asks its own question */
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -2079,13 +2087,20 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     case EV_STT_START:  core_set_state(LISTENING); break;
     case EV_VAD_END:    core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
     case EV_STT_END:    log_private("transcript: %s", text);
+        snprintf(stt_said, sizeof stt_said, "%s", said);       /* the question, for the reply's reading at TTS_START */
         /* "stop" to a ring or music: the run is cancelled, and the word is not put on the screen (what showed goes) */
         if (core_transcript(text)) { screen_words(SCREEN_WORDS_RUN, NULL); break; }
         screen_words(SCREEN_WORDS_HEARD, said);
         plugin_request_text(PLUGIN_TEXT_HEARD, said);      /* request.text (3.6): what passed core_transcript, as the screen has it */
         core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
     case EV_INTENT_END: if (cont) core_restart_after(); break;
-    case EV_TTS_START:  log_private("reply: %s", text); screen_words(SCREEN_WORDS_REPLY, said); plugin_request_text(PLUGIN_TEXT_REPLY, said); break;
+    case EV_TTS_START:  log_private("reply: %s", text); screen_words(SCREEN_WORDS_REPLY, said); plugin_request_text(PLUGIN_TEXT_REPLY, said);
+        /* The reply's facts on the matrix (display_assist_replies setting, assistreply.c): this run's own reply,
+         * read against what was asked.  Nothing shows unless the reply plainly states a temperature, a high and
+         * low or a humidity or battery level; whatever shows goes back to the clock by itself when its time is up. */
+        if (settings_on("display_assist_replies"))
+            assist_reply_render(said, stt_said, settings_get(settings_find("display_text_timeout")));
+        break;
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */
     case EV_TTS_END:

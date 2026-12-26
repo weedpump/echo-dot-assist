@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """DisplayD settings and text routes through the signed web page and ESPHome API."""
 import json, os, subprocess, tempfile
-from aioesphomeapi import NumberInfo, SwitchInfo, SwitchState, TextInfo, TextState
-from esphome_common import ROOT, check, home_assistant, run, until
+from aioesphomeapi import NumberInfo, SwitchInfo, SwitchState, TextInfo, TextState, VoiceAssistantEventType as Ev
+from esphome_common import ROOT, check, home_assistant, run, sync, until
 from webclient import req
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 17201, 17202, 17203, 17204, 17205
@@ -17,18 +17,21 @@ def trace():
 async def main(e):
     ha = await home_assistant(e)
     c, by = ha.cli, ha.by
-    expected = {"matrix_display", "matrix_display_adaptive_brightness", "matrix_display_brightness", "display_text_timeout", "matrix_display_24_hour_clock", "matrix_display_uppercase"}
+    expected = {"matrix_display", "matrix_display_adaptive_brightness", "matrix_display_brightness", "display_text_timeout", "matrix_display_24_hour_clock", "matrix_display_uppercase", "matrix_display_assist_replies"}
     check(expected <= set(by) and isinstance(by.get("matrix_display"), SwitchInfo)
           and isinstance(by.get("matrix_display_adaptive_brightness"), SwitchInfo)
           and isinstance(by.get("matrix_display_brightness"), NumberInfo)
           and isinstance(by.get("display_text_timeout"), NumberInfo)
           and isinstance(by.get("matrix_display_24_hour_clock"), SwitchInfo)
           and isinstance(by.get("matrix_display_uppercase"), SwitchInfo)
+          and isinstance(by.get("matrix_display_assist_replies"), SwitchInfo)
           and isinstance(by.get("matrix_display_text"), TextInfo)
           and by["matrix_display_text"].max_length == 255,
           f"DisplayD switches and number entities listed: {sorted(expected & set(by))}")
     await until(lambda: ha.last(by["matrix_display_uppercase"].key, SwitchState) is True)
     check(ha.last(by["matrix_display_uppercase"].key, SwitchState) is True, "uppercase display text is on by default")
+    await until(lambda: ha.last(by["matrix_display_assist_replies"].key, SwitchState) is True)
+    check(ha.last(by["matrix_display_assist_replies"].key, SwitchState) is True, "Assist replies show on by default")
     services = (await c.list_entities_services())[1]
     svc = next((s for s in services if s.name == "matrix_display_text"), None)
     check(svc is not None and [a.name for a in svc.args] == ["text"], f"the text action lists one text argument: {svc}")
@@ -41,7 +44,8 @@ async def main(e):
                               ("display_brightness", 73, "brightness 73 cause 2"),
                               ("display_text_timeout", 17, None),
                               ("display_clock_24h", "on", "time_format 1"),
-                              ("display_uppercase", "off", None)):
+                              ("display_uppercase", "off", None),
+                              ("display_assist_replies", "off", None)):
         result = b.set(**{name: value})
         check(result.get("applied") == 1 and e.conf().get(name) == str(value), f"{name} persisted through the signed page")
         if call: check(call in trace(), f"{name} reached the DisplayD adapter: {trace()}")
@@ -59,6 +63,9 @@ async def main(e):
     await until(lambda: ha.last(by["matrix_display_uppercase"].key, SwitchState) is False)
     check(ha.last(by["matrix_display_uppercase"].key, SwitchState) is False,
           "the uppercase setting stayed off after the restart")
+    await until(lambda: ha.last(by["matrix_display_assist_replies"].key, SwitchState) is False)
+    check(ha.last(by["matrix_display_assist_replies"].key, SwitchState) is False,
+          "the Assist replies setting stayed off after the restart")
     services = (await c.list_entities_services())[1]
     svc = next((s for s in services if s.name == "matrix_display_text"), None)
 
@@ -85,6 +92,30 @@ async def main(e):
     check("render 17 4e617469766520e29881" in trace()
           and any(isinstance(x, TextState) and x.key == text_entity.key and x.state == "Native ☁️" for x in ha.states),
           "Home Assistant text entity renders Unicode and reports the last submitted text")
+
+    # The Assist reply's facts on the matrix (display_assist_replies): a run's own reply shows what it plainly states
+    check(b.set(**{"display_assist_replies": "on"}).get("applied") == 1
+          and e.conf().get("display_assist_replies") == "on", "the setting is on again through the page")
+    cli = ha.cli
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
+    await until(lambda: "render 17 e29880203132c2b043" in trace())
+    check("render 17 e29880203132c2b043" in trace(), f"a reply's temperature shows with its weather symbol: {trace()}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist der Akkustand?"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "45 Prozent."})
+    await until(lambda: "render 17 343525" in trace())
+    check("render 17 343525" in trace(), f"the question decides what a bare percentage is: {trace()}")
+    renders = lambda: len([x for x in trace() if x.startswith("render ")])
+    n = renders()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Ich habe das Licht eingeschaltet."})
+    await sync(cli)
+    check(renders() == n, f"a reply that states no fact shows nothing: {trace()}")
+    b.set(**{"display_assist_replies": "off"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
+    await sync(cli)
+    check(renders() == n, f"off, nothing shows: {trace()}")
 
 
 run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_DISPLAYD": "1", "HASSMIC_FAKE_DISPLAYD_LOG": TRACE}, log=True)
