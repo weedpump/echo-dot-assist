@@ -73,6 +73,8 @@ network could play on the Echo or get in between.
   supported_commands"): nothing is wrong, music plays as before.
 - **On an Echo Show**, Music Assistant's library, search and queue are on the screen too: see
   [Echo Show](Echo-Show.md).
+- **On an Echo Dot 5 with clock**, the artist and title scroll across the matrix display: see
+  [Matrix display](Matrix-display.md#music-titles).
 
 ## Music from a phone over Bluetooth
 

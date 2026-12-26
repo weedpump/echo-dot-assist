@@ -2,6 +2,42 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-27 — The Echo Dot 5 with clock: the matrix display
+
+- **New model: the Echo Dot 5 with clock** (codenamed `cheesecake`, Fire OS 6.5.7.5 / 8349). The 5 × 21 dot matrix
+  behind the clock shows the clock, a running timer, the volume change, text from Home Assistant and the current music
+  title. Amazon's own display service, DisplayD, stays in charge, so the clock, its animations and its brightness are
+  the Echo's own; the update carries the glyph map and mounts it at every start. The **Lights** page gets a **Matrix
+  display** card (on/off, adaptive or fixed brightness, 24-hour clock, uppercase, Assist replies) and a **Matrix text**
+  card (a text box and **Display text timeout**). Home Assistant gets the matching switches, the **Matrix text** entity,
+  the brightness and timeout numbers and the action `matrix_display_text`.
+
+## 2026-12-27 — Matrix display: music titles and capitals
+
+- **Music titles scroll across the matrix** on the Echo Dot 5 with clock: `Artist - Title` from Music Assistant, and
+  the phone's title when music plays over Bluetooth. Pausing or stopping shows `⏸` for two seconds, then the clock
+  returns.
+- **New switch "Uppercase display text"** (Lights › Matrix display, on by default): the matrix font reads capitals far
+  better than lower case, so the titles Hassmic generates itself are shown in capitals. Text you type yourself stays
+  exactly as you wrote it. The conversion is UTF-8 safe (German umlauts included, ß as "SS") and leaves numbers,
+  punctuation and the degree, percent and weather symbols untouched.
+
+## 2026-12-27 — Matrix display: what Assist answers, in one look
+
+- **New switch "Show Assist replies"** (Lights › Matrix display, on by default): when Assist plainly states a weather
+  fact, the matrix shows it — a temperature with its weather symbol (`☀ 12°C`), the day's high and low (`↑12°C ↓3°C`),
+  or a humidity or battery level (`45%`). German and English replies both work, and the question you asked decides what
+  a bare percentage means.
+- **Weather symbols, fog included:** storm, snow, rain, wind, fog, partly cloudy, cloudy, sunny. Fog has its own glyph,
+  drawn on the matrix; a negated condition ("kein Regen", "no rain") sets no symbol.
+- **One decimal mark everywhere:** a German decimal comma becomes a point on the matrix ("22,3 Grad" shows `22.3°C`),
+  because the font has the point and one mark reads the same in German and English. Text you type yourself keeps its
+  comma.
+- **Careful by design:** a value is only taken when the reply ties it to the fact — Fahrenheit only where the number's
+  own words say so, pairs only for "zwischen … und …", direction and angle words refused, and one temperature per reply.
+  An answer that states none of these shows nothing and the clock stays. [Matrix display](docs/wiki/Matrix-display.md)
+  in the wiki has the details and the limits.
+
 ## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
 
 - **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there
