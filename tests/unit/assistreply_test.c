@@ -145,6 +145,23 @@ int main(void)
     want("digits overflow", "123456789012345678901234567890 Grad.", NULL, "(nothing)");
     want("truncated UTF-8 beside", "\xe2\x88" " 21 Grad.", NULL, "21°C");
 
+    /* --- the second review's regressions: signed and fractional values, unit ownership, angles --- */
+    want("negative pair sorted", "Zwischen -8 und -2 Grad.", NULL,
+         "\xe2\x86\x91" "-2°C \xe2\x86\x93" "-8°C");
+    want("fractional pair sorted", "Zwischen 3,9 und 3,1 Grad.", NULL,
+         "\xe2\x86\x91" "3,9°C \xe2\x86\x93" "3,1°C");
+    want("negative percentage", "Akkustand -5 Prozent.", NULL, "(nothing)");
+    want("fractional percentage over 100", "Luftfeuchtigkeit 100,9 Prozent.", NULL, "(nothing)");
+    want("unit stays with its number", "20 Grad, 68 Grad Fahrenheit.", NULL, "20°C");
+    want("mixed units are no pair", "Höchstwert 20°C, Tiefstwert 32°F.", NULL, "\xe2\x86\x91" "20°C");
+    want("mixed units are no range", "Zwischen 20°C und 32°F.", NULL, "20°C");
+    want("invalid celsius never fahrenheit", "Zwischen 70°C und 80°F.", NULL, "80°F");
+    want("angle refused", "Drehe das Bild um 45 Grad.", NULL, "(nothing)");
+    want("wind direction range refused", "Windrichtung zwischen 20 und 40 Grad.", NULL, "(nothing)");
+    want("aus is no direction", "Die Temperatur aus dem Büro beträgt 21°C.", NULL, "21°C");
+    want("humidity after a rain chance",
+         "Die Regenwahrscheinlichkeit beträgt 40 Prozent und die Luftfeuchtigkeit 70 Prozent.", NULL, "70%");
+
     /* the fold's 1200 bytes: one byte less than the limit still shows, one more shows nothing */
     {
         char big[1400];
