@@ -3944,7 +3944,9 @@ static int on_held(long long down_ms) { return web_hold(down_ms); }
 
 /* Action button held: at 5 s the ring warns, at 10 s everything is forgotten (core_reset).  acebuttond still sees the
  * button: its 5 s hold starts Amazon's setup, whose services are stopped (nothing happens, checked: PLAN.md), and its
- * 21 s hold is Amazon's factory reset, which the reset here comes long before. */
+ * 21 s hold is Amazon's factory reset, which the reset here comes long before.  With the setting button_reset off
+ * (issue #429) none of this comes (buttons.c), and nothing would come before Amazon's: root stops what carries that
+ * one out (main.sh stock_reset). */
 static void on_hold(int stage)
 {
     if (stage == 1) { led("-s", "factory-reset"); fprintf(stderr, "action button held 5 s: reset at 10 s\n"); }
@@ -4012,13 +4014,14 @@ static int vol_split;                        /* under lock */
  * bottom half and 20 in the top, and its 31 indices take 3 or 4 of our points each, so a slider moved by a point
  * often does nothing (45, 46 and 47 all play index 14); the Dot 2's gains 1 dB from 60 to 70 and 10 from 90 to 100
  * (volcurve.c).  On, each point is the same number of dB (EVEN_FLOOR_DB at 1 up to 0 dB at 100: 5 dB a press of the
- * keys; 0 silent): the mixer (the Show's index) goes to the lowest point of the measured curve at least that loud
- * (board_vol_at, so what it plays there is what was measured) and our PCM takes off the rest, at most the gap
- * between two points (8.8 dB at the Show's bottom, 10 at the Dot's top).  That costs nothing on these Echos: their
- * outputs are 16-bit (the Show's primary output is AUDIO_FORMAT_PCM_16_BIT at 48 kHz), and turning 16-bit audio down
- * before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So MainVolume is not the
- * volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker with absolute volume sets
- * its own loudness from the number, as before.  On by default; off gives stock's curve back. */
+ * keys at their default step; 0 silent): the mixer (the Show's index) goes to the lowest point of the measured curve
+ * at least that loud (board_vol_at, so what it plays there is what was measured) and our PCM takes off the rest, at
+ * most the gap between two points (8.8 dB at the Show's bottom, 10 at the Dot's top).  That costs nothing on these
+ * Echos: their outputs are 16-bit (the Show's primary output is AUDIO_FORMAT_PCM_16_BIT at 48 kHz), and turning
+ * 16-bit audio down before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So
+ * MainVolume is not the volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker
+ * with absolute volume sets its own loudness from the number, as before.  On by default; off gives stock's curve
+ * back. */
 static int vol_even = 1;                     /* under lock; on by default */
 #define EVEN_FLOOR_DB (-50.0f)
 static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 } };   /* under lock */
@@ -4204,12 +4207,24 @@ void core_speaker_volume(int pct)
     if (vol_split && loudest() != pct) LOGT(LOG_MUSIC, "volume: the speaker back at %d, the loudest\n", loudest());
 }
 
+/* What a press of a volume button moves (setting volume_button_step): 10 points by default, from the nearest multiple of
+ * the step, so that a volume set elsewhere is back on the round numbers after one press.  core_lock held */
+static int vol_step = 10;
+
+int core_volume_step(int set)
+{
+    if (set >= 1 && set <= VOL_STEP_MAX) vol_step = set;
+    return vol_step;
+}
+
+static int stepped_volume(int v, int dir) { return clamp100((v + vol_step / 2) / vol_step * vol_step + dir * vol_step); }
+
 /* lock held: a kind's own volume from the keys, a step as the main one's; the ring shows it (replies in cyan) */
 static void level_step(int k, int dir)
 {
     static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls" };
     int was = kinds[k].level;
-    int v = kinds[k].level = clamp100((kinds[k].level + 5) / 10 * 10 + dir * 10);
+    int v = kinds[k].level = stepped_volume(kinds[k].level, dir);
     mix_apply();
     if (v != was) displayd_volume(v);
     volume_led(v, k == VOL_ASSISTANT);
@@ -4367,8 +4382,9 @@ static void live_names_check(void)
     gen = g; had = h;
 }
 
-/* Root installed the ring's set again (designs applied on the settings page) and restarted ledcontroller, which starts
- * with auto brightness on: a fixed level once more, and Home Assistant's light listed anew if it came or went */
+/* Root installed the ring's set again (designs applied on the settings page) and restarted ledcontroller, or that ended
+ * and was started again (ring.c level_check).  It starts with auto brightness on: a fixed level once more, and Home
+ * Assistant's light listed anew if it came or went */
 static void ring_reloaded(int custom_changed)
 {
     pthread_mutex_lock(&core_lock);
@@ -4427,15 +4443,21 @@ static float lux_tcs3400(const char *dir)
         snprintf(p, sizeof p, "%s/%s/name", dir, e->d_name);
         if ((f = fopen(p, "r"))) { if (fgets(n, sizeof n, f)) n[strcspn(n, "\n")] = 0; fclose(f); }
         if (strcmp(n, "tcs3400_als")) continue;
-        static const char *const ch[] = { "als_red", "als_green", "als_blue", "als_clear", "als_itime", "als_gain" };
-        double v[6]; int ok = 1;
-        for (int i = 0; i < 6 && ok; i++) {
-            snprintf(p, sizeof p, "%s/%s/%s", dir, e->d_name, ch[i]);
-            ok = (f = fopen(p, "r")) && fscanf(f, "%lf", &v[i]) == 1;       /* "64 (auto)": the number first */
-            if (f) fclose(f);
+        /* gain, time, clear, the colours, then clear, gain, time again (lux.h lux_tcs3400_checked): a reading torn by
+         * the auto gain or a new cycle is read again, at most 3 times a second; a clipped one is none */
+        static const char *const ch[] = { "als_gain", "als_itime", "als_clear", "als_red", "als_green", "als_blue",
+                                          "als_clear", "als_gain", "als_itime" };
+        for (int tries = 0; tries < 3; tries++) {
+            double v[9]; int ok = 1;
+            for (int i = 0; i < 9 && ok; i++) {
+                snprintf(p, sizeof p, "%s/%s/%s", dir, e->d_name, ch[i]);
+                ok = (f = fopen(p, "r")) && fscanf(f, "%lf", &v[i]) == 1;   /* "64 (auto)": the number first */
+                if (f) fclose(f);
+            }
+            if (!ok) break;
+            lux = lux_tcs3400_checked(v[3], v[4], v[5], v[2], v[6], v[1], v[8], v[0], v[7]);
+            if (lux != LUX_TORN) break;
         }
-        if (!ok) break;
-        lux = lux_tcs3400_calc(v[0], v[1], v[2], v[3], v[4], v[5]);
         if (lux < 0) lux = NAN;
         break;
     }
@@ -4579,9 +4601,9 @@ static void on_volume(int dir)
     int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && !tts_media ? VOL_ASSISTANT
           : atomic_load(&alarm_on) ? VOL_TIMERS : -1;
     if (k >= 0 && !kinds[k].linked) level_step(k, dir);
-    else core_set_volume((core_volume() + 5) / 10 * 10 + dir * 10);
+    else core_set_volume(stepped_volume(core_volume(), dir));
     int now = k >= 0 ? kind_volume(k) : core_volume();         /* linked: the music moved, the kind with it */
-    /* at 0 the lowest step's, so a press is still heard where another kind keeps the speaker up (separate volumes;
+    /* at 0 as at 10, so a press is still heard where another kind keeps the speaker up (separate volumes;
      * above the loudest, scaled() leaves it at full) */
     atomic_store(&click_q16, (int)lroundf(mix_gain(now > 0 ? now : 10) * 65536));
     sound_request(SND_VOLUME);
@@ -5101,7 +5123,7 @@ int main(int argc, char **argv)
                                                      * an NTP server's: sntp.c, unauthenticated) */
     sources_load();                                 /* the owner's servers and keys (Sources): before the plugins and updates */
     signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN); signal(SIGUSR1, on_usr1); signal(SIGUSR2, on_usr2); signal(SIGHUP, on_hup); signal(SIGTTIN, on_ttin); signal(SIGTTOU, on_ttou); signal(SIGWINCH, on_winch); signal(SIGURG, on_urg);
-    if (access("/system/bin/ledctrl", X_OK)) use_led = 0;
+    if (access("/system/bin/ledctrl", X_OK) && !getenv("HASSMIC_FAKE_LED")) use_led = 0;
     ledq_start(use_led ? "/system/bin/ledctrl" : NULL, getenv("HASSMIC_FAKE_LED"), child_ids, LEDQ_TIMEOUT_MS);
     { char rows[8];                                 /* the band's height before it starts (a preset's too): else the
                                                      * default 10 px came up first, and with "Light band" 0 the apps were

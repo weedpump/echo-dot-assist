@@ -116,6 +116,7 @@
 #include "plugin.h"
 #include "plugin_store.h"
 #include "plugmsg.h"
+#include "luxfilt.h"
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_SIMD                 /* plain C: same code on the PC and on the armv7 build */
 #include "../third_party/minimp3.h"
@@ -186,7 +187,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
        KEY_DISPLAY_ON, KEY_DISPLAY_ADAPTIVE, KEY_DISPLAY_LEVEL, KEY_DISPLAY_TEXT_TIMEOUT, KEY_DISPLAY_RENDER_TEXT, KEY_DISPLAY_CLOCK_24H,
-       KEY_PRIVACY_ENGAGE, KEY_DISPLAY_UPPERCASE, KEY_DISPLAY_ASSIST_REPLIES };
+       KEY_PRIVACY_ENGAGE, KEY_DISPLAY_UPPERCASE, KEY_DISPLAY_ASSIST_REPLIES, KEY_BT_LEAVE };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -744,29 +745,34 @@ static void send_sensor(int key, float v)   /* lock held */
 
 /* ---------------------------------------------------------------- light sensor and LED brightness
  * Illuminance as stock reads it (core_lux) and the level the LED ring shows, which follows it while auto brightness is on
- * (core_led_brightness).  Polled every second, stock's rate once its engine has settled.  The sensor's integer lux flicker
- * by one or two, so a reading goes out when it is 10 % (at least 1 lx) off the last one sent, or after a minute for any
- * change.  A fixed LED level whenever it changes; an auto one at 2 steps off the last one sent, or after 5 minutes for
+ * (core_led_brightness).  Polled every second, stock's rate once its engine has settled, and only while the
+ * "Light sensor" feature is on: nothing else here uses the reading, and on the Show 8 each one is nine reads of the
+ * driver.  What goes out is luxfilt.h's: the median of 5 s, then a change of 20 % (at least 2 lx), or any change after
+ * 10 minutes.  A fixed LED level whenever it changes; an auto one at 2 steps off the last one sent, or after 5 minutes for
  * any change: the engine moves the ring once its average is half a step off, so in light near a step's edge (dusk) the
  * sensor's flicker took it 11, 12, 11, 12 every few seconds, all of it in HA's history (2026-10-11).  The ring does
  * the same under stock.  Both only with the "Light sensor" feature on (off by default): even damped, an auto level that
  * follows the room is an entry in HA's logbook every few minutes (forum, 2026-10-15).  Off, the level goes out when HA
  * subscribes and when it is set; auto brightness itself works the same. */
 static float sent_lux = NAN; static int sent_level = -1; static time_t sent_at, level_at;     /* lock held */
+static float filtered_lux = NAN;        /* luxfilt.h's latest, for a new subscriber (lock held) */
 
 static void *light_thread(void *arg)
 {
     (void)arg;
+    struct lux_filter filt = { .n = 0 };
     for (;;) {
         sleep(1);
-        float lux = core_lux(); time_t now = time(NULL);
+        int report = settings_on("light_sensor");
+        float lux = NAN; time_t now = time(NULL);
+        if (report) lux = lux_filter_put(&filt, core_lux());
+        else filt.n = filt.at = 0;                      /* switched on again: no reading of before in the window */
         pthread_mutex_lock(&core_lock);
+        filtered_lux = lux;
         int any = 0, level = core_led_brightness(-1);
         for (int i = 0; i < MAX_CLIENTS; i++) any |= clients[i].fd >= 0 && clients[i].states;
         if (any) {                                              /* a new subscriber gets them from send_light_states */
-            float d = fabsf(lux - sent_lux);
-            int report = settings_on("light_sensor");
-            if (report && !isnan(lux) && (isnan(sent_lux) || d >= fmaxf(1, sent_lux / 10) || (d > 0 && now - sent_at >= 60))) {
+            if (report && lux_send(lux, sent_lux, (long)(now - sent_at))) {
                 send_sensor(KEY_LUX, lux); sent_lux = lux; sent_at = now;
             }
             if (level >= 0 && level != sent_level
@@ -781,7 +787,10 @@ static void *light_thread(void *arg)
 
 static void send_light_states(void)     /* lock held */
 {
-    if (listed(KEY_LUX)) { sent_lux = core_lux(); sent_at = time(NULL); send_sensor(KEY_LUX, sent_lux); }
+    if (listed(KEY_LUX)) {                  /* the filtered value once there is one, else a reading (just switched on) */
+        sent_lux = isnan(filtered_lux) ? core_lux() : filtered_lux; sent_at = time(NULL);
+        send_sensor(KEY_LUX, sent_lux);
+    }
     sent_level = core_led_brightness(-1); level_at = time(NULL);
     send_setting(KEY_LED_AUTO); send_setting(KEY_LED_BRIGHTNESS); send_setting(KEY_LIGHT);
     send_setting(KEY_RING_FILL); send_setting(KEY_RING_ROTATION);
@@ -917,7 +926,7 @@ static int listed(int key)
     case KEY_WAKE: return settings_on("wake_events");
     case KEY_PLUGIN: return settings_on("plugins");
     case KEY_LAST_HEARD: case KEY_LAST_REPLY: return settings_on("request_text");
-    case KEY_BT_PAIRING: return ble_present() && settings_on("bluetooth_audio");
+    case KEY_BT_PAIRING: case KEY_BT_LEAVE: return ble_present() && settings_on("bluetooth_audio");
     case KEY_BT_OUT_SEARCH: case KEY_BT_OUT: case KEY_BT_OUT_STATUS: case KEY_BT_OUT_DELAY: return ble_present() && settings_on("bluetooth_speaker");
     case KEY_ARB_PEERS: return arb_running() && settings_on("arbitration");
     case KEY_ARB_SERVICE: return arb_running();     /* the network, which runs either way */
@@ -1078,6 +1087,8 @@ static void send_setting_entities(void)
       send_msg(LIST_EVENT, &b); }
     if (listed(KEY_BT_PAIRING)) { PB(b, 128); pb_str(&b, 1, "bluetooth_pairing"); pb_fixed32(&b, 2, KEY_BT_PAIRING); pb_str(&b, 3, "Bluetooth pairing");
       pb_str(&b, 5, "mdi:bluetooth-connect"); send_msg(LIST_SWITCH, &b); }
+    if (listed(KEY_BT_LEAVE)) { PB(b, 128); pb_str(&b, 1, "disconnect_phones"); pb_fixed32(&b, 2, KEY_BT_LEAVE); pb_str(&b, 3, "Disconnect phones");
+      pb_str(&b, 5, "mdi:bluetooth-off"); send_msg(LIST_BUTTON, &b); }
     /* playing to a Bluetooth speaker: the search pairs the nearest one in pairing mode and switches playing on it on */
     if (listed(KEY_BT_OUT)) {
         { PB(b, 160); pb_str(&b, 1, "bluetooth_speaker_search"); pb_fixed32(&b, 2, KEY_BT_OUT_SEARCH); pb_str(&b, 3, "Bluetooth speaker search");
@@ -2431,6 +2442,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
                 if (core_privacy_engage()) fprintf(stderr, "privacy latch: Home Assistant engage button failed\n");
             }
             else if (f.field == 1 && f.v == KEY_DROPIN_END && listed(KEY_DROPIN_END)) dropin_hangup("Home Assistant's button");
+            else if (f.field == 1 && f.v == KEY_BT_LEAVE && listed(KEY_BT_LEAVE)) a2dp_leave();
             else if (f.field == 1 && f.v == KEY_PHONE_END && listed(KEY_PHONE_END)) hfp_hangup("Home Assistant's button");
             /* the call's audio here opens the Echo's microphone: from Home Assistant itself only, as Drop In */
             /* (switching answers a waiting call: the same) */

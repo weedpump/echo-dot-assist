@@ -6,6 +6,7 @@
  * of the filter.  The unmarked lines beside them come out: the filter is not simply closed. */
 #define _GNU_SOURCE
 #include "clock.h"
+#include "displayd.h"
 #include "logread.h"
 #include <fcntl.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 #include <unistd.h>
 
 void screen_language_changed(void) { }             /* (clock.c's one call outside the log) */
+int displayd_timezone(const char *zone) { (void)zone; return 0; }   /* displayd.c is not part of this test */
 
 static int fails;
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL %s (line %d)\n", what, __LINE__); fails++; } else printf("ok   %s\n", what); } while (0)

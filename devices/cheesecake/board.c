@@ -3,10 +3,10 @@
 
 const struct board board = {
     .displayd = 1,
-    .model = "Amazon Echo (AEOCZ, cheesecake)",
-    .project = "hassmic.amazon-echo-cheesecake",
-    .product = "Amazon Echo AEOCZ (hassmic)",
-    .default_name = "Echo AEOCZ",
+    .model = "Echo Dot 5 with clock (cheesecake)",
+    .project = "hassmic.echo-dot-5-with-clock",
+    .product = "Echo Dot 5 with clock (hassmic)",
+    .default_name = "Echo Dot 5 with clock",
     .codename = "cheesecake",
 
     /* Match Cannoli's latch event: every Cheesecake 8349 HVT/EVT/DVT tree sets enable-gpio-toggle-duration to 50 ms. */

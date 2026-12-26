@@ -345,6 +345,14 @@ Run in this order. Each step says what it proves.
       5 min is a guess); whether a phone refuses or ignores a call back while its own reconnect runs (collisions in
       the air, not only in L2CAP); the box and a phone both wanting the one A2DP stream (the second is refused, as
       before); "Connected to <phone>" spoken at every call back, also after a night's update restart.
+- [~] Phones disconnected from here (2026-12-25): Home Assistant's button "Disconnect phones" (`disconnect_phones`, listed
+      with "Bluetooth pairing").  a2dp.c `a2dp_leave` -> `src_leave` on the controller's thread: every source `src_left`
+      (want 0: not called back, `state/bt_keys` untouched), every link but the speaker's ended with 0x13.  A source whose
+      page is out is disconnected when its Connection Complete comes; the page itself is not cancelled.  A profile that
+      comes up between the press and the link's end no longer makes the source wanted again (`src_seen`, `dropping`).
+      `tests/fake_bt_reconnect.py`: a phone and a box connected, a box being paged, a box's AVDTP answer after the press.
+      On an Echo 2 the same disconnect, started by voice in Echo Direct (built on this project), let one phone go within a
+      second and it did not come back by itself (2026-12-26).  **Open:** this button itself on an Echo, other phones; a stream or a call running is not in the test.
 - [x] Bluetooth proxy: a link's end before its slot (issue #352, 2026-12-13): HA logged "Reconciling stale connection to
       <addr>: not in allocated list []" ~8 s after each SwitchBot Lock Ultra action (a Dot 2).  `free_conn()` gave the
       slot back (`set_slot` -> connections free) before the caller sent connected=0; bleak_esphome takes a free list
@@ -1354,6 +1362,15 @@ Run in this order. Each step says what it proves.
       restarted; it applies the file once at start like an import (unknown lines logged) and keeps it as
       `preset.applied`; fake_web checks it, `setup.sh --dry-run --preset` walks it. Not done: on the device (the ring
       animation, the press)
+- [x] The pairing hold by the clock (2026-12-25). Both volume keys held 2 s did nothing on an Echo Show 8 1st gen (crown).
+      buttons.c looked at the time only when a key event came, so without repeats never during the hold; the reader's
+      other holds go by the clock already, and this one does now. With it the Show 8 paired with an Echo 2. That its keys
+      do not repeat is inferred from this, not measured (getevent). Test: `unit-buttons`, held 2.3 s without repeats.
+- [x] Settings page: text contrast (2026-12-25). axe over the twelve pages, 1200 and 390 px: `--faint` had 2.7 to 3.1:1
+      in the light theme and 3.5 to 4.4:1 in the dark one, `--accent` on `--accent-soft` 4.49:1; WCAG AA asks for 4.5:1.
+      Both take the nearest tone that has it on every background text sits on; `unit-web_contrast` holds the colours to
+      it. The light theme's `--muted` went from #5b6876 to #4d5966 with it: `--faint` had come within 1.08:1 of it, now
+      1.35:1 (dark: 1.31:1). Not covered: text dimmed by opacity (an Echo that does not answer, in the list under the name).
 - [~] Wake word arbitration between Echos (2026-09-25), stock's ESP ("Echo Spatial Perception", decided in Amazon's cloud)
       on the LAN, `arb.c`. Home Assistant alone only has first-come: `assist_pipeline/run.py` `accept_wake_word` drops a
       second wake-up with the same phrase within `WAKE_WORD_COOLDOWN` = 2 s (we send `wake_word_phrase` "Alexa") with error
@@ -2239,6 +2256,18 @@ Run in this order. Each step says what it proves.
       on (forum, 2026-10-15; number entities are not filtered from the logbook as sensors with a unit are). Off:
       no "Illuminance", the level goes to HA only on subscribe and when set. On: as before. `fake_ha_esphome.py`:
       no illuminance by default, listed and sent once switched on on the page.
+      Illuminance damped (2026-12-23, forum): a room at 24-27 lx sent every swing (12 % against the 10 % rule) every
+      2-10 s, and single 0 lx readings went out and back; within a week Illuminance was the second largest entity in
+      the reporter's recorder.  Now (`luxfilt.h`): the median of the last 5 one-second readings (a lone 0 or spike never
+      gets out, a light switched on shows after 3 s), then a change of 20 % (at least 2 lx), or any change after 10
+      minutes.  The sensor is read only while the feature is on (nothing else here uses it).  The Show 8's TCS3400
+      (athena, `docs/re-athena.md` "Light sensor"): gain, time and clear read before and after the colours, a reading
+      whose two looks differ read again (3 tries a second), one with a channel at 65535 dropped (`lux_tcs3400_checked`):
+      counts of one gain with another's are both the jumps seen under a lamp and a 0 (colours of a higher gain than
+      clear's make the IR estimate as large as the colours).  `make unit-lux`, `fake_ha_esphome_timers.py` (12 %
+      flicker and a lone 0 not sent).  Not tried on an Echo yet.  The reporter's is an Echo Dot (its generation not
+      known), so the athena part is not theirs: there the 0s come from the driver's own `calibrated_lux` (the Dot 5:
+      from `lux_tsl2540`), their cause not looked into; the median keeps them from Home Assistant.
 - [x] Sound detection (Alexa Guard) as Home Assistant events (found 2026-10-01; stock path and model worked out, and
       built, the same day: `docs/re-aed.md` section 4). ESPHome switch "Sound detection" (off by default, in the
       settings file) and event entity "Sound" (8 types; smoke/CO merged, human presence left out). A window is dropped
@@ -4403,6 +4432,10 @@ Run in this order. Each step says what it proves.
       `run-satellite`, so `core_link_pause` marks it and no ring shows (`fake_ha.py`).  HA started with the switch on
       does not connect at all, which here reads as no link: the ring shows.
       Open: a sound as well; left out until someone asks.
+- [x] Volume button step (2026-12-25, issue #425; setting `volume_button_step`, 1 to 20, default 10, exported).
+      `stepped_volume` (main.c) takes the volume to the nearest multiple of the step, then one step on: with 10 what
+      it did before.  For `core_volume` and, with separate volumes, a kind's own level.  Test: `part_step` in
+      fake_ha_volumes.py.  Open (device): how a step under 3 points looks on a ring of 30 steps.
 - [x] Even volume steps (2026-11-02, asked on an Echo Show 5: "why does the volume sound so non linear"; setting
       `even_volume`, on by default, exported).  The Show's music stream index is Android's DEFAULT_MEDIA_VOLUME_CURVE
       (dumpsys media.audio_policy: (1,-58 dB) (20,-40) (60,-17) (100,0), applied in AudioFlinger in float) over 31
@@ -5511,6 +5544,23 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       answer; a stock name: -1001; ours: 0), and Home Assistant's light, effects, fill and the wake word's hand-off
       checked by eye.  tests/fake_ha_ring_acs.py.  Designs from the settings page checked on the Echo too
       (2026-11-15).
+
+- [~] **Cannoli's ring dark after a power-up, issue #424, 2026-12-24.**  One of a reporter's five Dot 5s, once:
+      ledcontroller-hm ran, `led_interface_hal_initialized = 0. Bailing out`, every update answered -25; a reboot
+      cured it.  From the 8349 libraries, disassembled: -25 is "not initialised" (`aceLedMgr_updateAnimationData`,
+      `_getLedState`), the flag set only by an `aceLedMgr_init` whose `mpcClient_init` worked; the HAL's
+      `led_initAnimation` calls init again after a -1, five times 2 s apart, and gives up at any other error; nothing
+      tries again after that, and ledc_watch only looked whether the process was there.  Now libhmled.so wraps
+      `aceLedMgr_init` and ends the process once it failed for good (the HAL's own tries left alone); ledc_watch logs
+      the shim's line from logcat and starts it again, init's at the third death as before.  `ledc_start` waits until
+      the ledcontroller before is gone and is under a lock (satellite start and netwatch are two processes): an
+      overlap of two clients of the SCP, or one killed in its init, is the suspected cause, not proven.  And
+      ring.c `level_check`: a ledcontroller started again has auto brightness on, so a fixed level is set again once
+      its LED manager answers ("?up"), and 10 s later once more.  `make unit-ledc`, `tests/fake_ha_ring_acs.py`; the
+      lock also under the firmware's own mksh and toybox flock in qemu.  No reboot by itself (the reporter's patch had
+      one).  Not covered: a HAL that gives up before it calls init (its animation files, memory), an init that never
+      returns, and the fixed level once init's own ledcontroller runs (no shim to ask).  Open: nothing of this ran on an Echo; whether a new process cures the real failure is not known (the
+      reporter faked theirs); a set refused for its size needed a reboot (entry above).
 
 - [x] **Wi-Fi motion on cannoli, 2026-11-15.**  The driver, `wlan_mt76x3_sdio.ko` (MT7653; MediaTek's gen4m code with
       a mac80211 side for eero's mesh), has athena's RX path byte for byte where it counts: `nicRxProcessDataPacket` calls
@@ -7608,6 +7658,43 @@ as border router/coordinator and as a plain router extending a network.
       a request carried never counted past one hop; now command() alone, repeated as broadcasts are), a `heard` of 0 taken as
       heard in the last 2 min (address conflicts), the conflict report's 0 for "none yet", and the clean stop's
       numbers taken twice if zigbeed fell within seconds of a clean start (used up by a save at once).
+- [x] **Zigbee: joins that got stuck (2026-12-24, issues #426, #389).**  The router's scan filtered on `zb.epan`, which
+      is set as an association begins: after one that got no key only that network counted, beside the owner's choice
+      (`prefer_epan`) none, and the state file kept it over restarts.  The scan now filters on the choice and `-e`
+      (`only_epan`) alone; networks that failed come after the others; a choice made during an association ends it;
+      a network key is taken only while one is awaited.  The trust center sealed a device's own link key with the
+      key-transport key where the spec has the key-load key (zigbee-on-host does it so too): our joiner takes either,
+      so no test saw it; it now logs which.  The page's device count took joiners in from their association request, and
+      devices the host only gave an install code's key for.
+      tests/fake_zigbee_choice.py (the binary before fails it), the key checks in fake_zigbee.py and _z2m.py.
+- [ ] **#389's devices that pair but stay unknown to ZHA:** whether the key-load key was it; needs a log of a real
+      device's join on this build.  The network key's frame differed from other coordinators', and went once
+      only: changed for #427, below.
+- [ ] **#427: Sonoff ZBMINIR2, on the build with the key-load key: associates every ~10 s (LQI 221-255, the association
+      response acked), never a frame under the network key** (2026-12-25).  Our network key's frame differed from a
+      real coordinator's (a Silicon Labs EUI-64; zigbee-on-host's test vector NET2_TRANSPORT_KEY_NWK_FROM_COORD) in the
+      MAC's destination (EUI-64, there the short address), the NWK header (both EUI-64s, there none) and radius (1,
+      there 30); now the same, from the router's tunnel too (`nwk_deliver_key`), and its ack is logged.
+      fake_zigbee.py holds the shape.  Whether that was the cause: not tried with a device.  "acknowledged" and still
+      joining anew: the device refuses the frame; "not acknowledged" (three tries): the radio, its timing or its
+      address; "never sent": it did not poll.
+- [x] **Zigbee: a sleepy device's unsecured rejoin never got its response** (2026-12-25, found reading #427's path).
+      `queue_indirect` kept one frame per joiner, and the network key, queued right behind the rejoin response, took
+      its place (coordinator; a router unless the device polled before the tunnelled key came; since the stack's first
+      version).  Now one response and one key each, in that order, ahead of older frames, the key held for the poll by the address the device was told.  Second: a rejoiner whose old address is
+      another device's by now polled in vain (its poll was looked up as that device's; still so while that one has
+      frames waiting).  An independent review found two regressions in the first try (a stranger's rejoins from a sleepy
+      child's address got that child dropped; an awake device slow to set its new address missed the key, now sent up
+      to three times, the last by EUI-64), a key without its response where the places were full, refusals taking the
+      places, and the response's NWK destination (now the address the device has).  Its second round: forged rejoins
+      starving a child of its own frames (new), and, from before, changing a member's capability and child state.  Its third: a
+      member known as a router that comes back as a sleepy device was never our child (now by its announce), and a child
+      that polls every 3 s and more still starved (its own frames are passed over a second time only with half their time left).  Its fourth: that rule put frames
+      over 3.84 s old before the response (fixed), and an announce sent to us alone makes a child although the MAC
+      header is nobody's word (docs/zigbee.md "Security"; one a router secured no longer does).
+      tests/fake_zigbee_rejoin.py: scripted devices, frame by frame; the build before fails it.  Not tried with a real
+      sensor.  Known limit: while a key rotation's frames for many sleepy children that do not poll fill the 32 places
+      (7.68 s at most), a rejoin finds none and is not answered ("no room for the rejoin response"); the device tries again.
 - [ ] **Zigbee: routes by cost.**  A route request now carries its path's cost, but every later copy of it is
       dropped by the broadcast table (`btt_seen` in `nwk_rx`) before command()'s discovery table could compare
       costs, so the first copy to arrive wins, not the cheapest.  Let route requests past the broadcast table to the
@@ -7847,6 +7934,12 @@ import, the rest by kallsyms_lookup_name; main.sh kmod()'s KMOD_TRY guard agains
 - [-] 2b.4 Link metrics (enhanced-ack probing: the chip writing a Link Metrics IE into its acks within 192 us): only
       if the chip's ack path can carry header IEs (DWARF of gpHal's ack templates); likely not on this older chip.
       Not possible: no enhanced ACK at all (2.1).
+- [~] gprcp never slept (2026-12-26, found on an Echo 4 as Zigbee router while looking at issue #447): 72 to 88 % of
+      a core, its main loop ~20,000 times a second (ftrace's raw_syscalls: select, poll and the driver's ioctl, none
+      waiting).  Qorvo's gpBaseComps_StackInit calls hal_SleepSetGotoSleepEnable(0) and nothing in the library calls it
+      with 1; the count read as 1 in the running program.  system.c calls it with 1 once everything is up.
+      [ ] built and tried on an Echo 4: CPU, Zigbee (devices answer, rejoin), Thread (sleepy children, timed frames in
+      software, where a late wake-up from select() would show)
 - 2b's outcome: gprcp times frames on the chip where hassmic_gptime is loaded, and nothing in Thread needs that
   without CSL, so main.sh does not load the module; both stay for a radio that may need them.
 
@@ -8017,3 +8110,25 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+
+## The reset by the button switched off (issue #429, 2026-12-25)
+
+- [x] Setting `button_reset` (on; not on the Shows): buttons.c gives no hold stages with it off.  Amazon's 21 s reset:
+      acebuttond (which must stay, the mixer's mute state) sends `holdFr` on com.doppler.buttond; `factory-reset` or,
+      after its handoff, the NEO app com.amazon.factory_reset.neo starts `fr_service`, which wipes /data in the
+      recovery.  Read on three Echos over adb: `factory-reset` "stopped" on all of them (handed over; Dot 3 up 30 days,
+      Dot 4, Echo 4), `neo-init` and `neo-coordinator` running on the Dot 3 only (the others' CLOUD_SERVICES stop them).
+      So main.sh `stock_reset` stops device.conf `STOCK_RESET_SERVICES`, on donut and biscuit the neo services too
+      (a second line there: the app also needs `dacd`, which ALEXA_SERVICES stop on every model).  Not with
+      `MODE=stock-online`: Alexa runs then, hassmic and its settings do not.
+- [x] The block run on the Dot 3 (its mksh): both neo services stopped, still stopped after 60 s, hassmic and the mixer
+      as before.  (They were started again with the setting on; since the second review they are not, below.)
+- [x] An independent review: `pkill -KILL` is no option of the Echos' toybox (usage, nothing killed; hidden by a
+      2>/dev/null), `-l KILL` is: on the Dot 3 a process of user factory_reset survived the first and ended with the
+      second.  Switched on during a hold past 10 s, warning and reset came at once: such a hold has no stages now.
+      A second review, of that: such a hold went on to 21 s with Amazon's services started again by the same switch.
+      They stay stopped until the next boot now.
+- [x] On a Dot 2 with the setting off, the button held by hand, twice: once with all three services just stopped by
+      the switch, once 58 s after a power cycle (stopped at 17 s).  The second, from logcat: acebuttond sent `hold` at 5 s
+      and `holdFr` at 21 s, let go after ~32 s; no warning, no reset, no reboot, `fr_service` never started.
+- [ ] Whether anything on donut or biscuit misses the neo services over days.
