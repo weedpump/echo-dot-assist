@@ -2,7 +2,7 @@
 """DisplayD settings and text routes through the signed web page and ESPHome API."""
 import json, os, signal, subprocess, tempfile
 from aioesphomeapi import NumberInfo, SwitchInfo, SwitchState, TextInfo, TextState, VoiceAssistantEventType as Ev
-from esphome_common import ROOT, check, home_assistant, run, sync, until
+from esphome_common import ROOT, check, home_assistant, port_open, run, sync, until
 from webclient import req
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 17201, 17202, 17203, 17204, 17205
@@ -54,6 +54,7 @@ async def main(e):
     e.proc.wait(timeout=5)
     open(TRACE, "w").close()
     e.proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(e.PORT), "-n", "Echo Dot", "-L", "-W", str(e.WEB), "-b", os.path.join(e.state, "keypad")], env=e.env)
+    await until(lambda: port_open(e.PORT) and port_open(e.WEB))     # the restarted Echo binds its ports after the settings restore
     expected_restore = ("brightness 73 cause 2", "adaptive 1", "time_format 1", "power 0")
     await until(lambda: all(call in trace() for call in expected_restore))
     check(all(call in trace() for call in expected_restore),
