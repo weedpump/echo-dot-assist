@@ -6,6 +6,9 @@ ifeq ($(wildcard devices/$(DEVICE)/device.mk),)
 $(error unknown DEVICE "$(DEVICE)": no devices/$(DEVICE)/device.mk)
 endif
 include devices/$(DEVICE)/device.mk
+# the native DisplayD backend's own stock libraries (device.mk DISPLAYD_LIBS): Amazon's AipcWrapper and libc++.
+# A STUBS=1 build compiles that backend too, against stand-ins of these, as of the model's other stock libraries.
+DISPLAYD_LIBS ?= libPuffinUtils.so libc++.so
 # the light ring: the Dots' LEDs through ledcontroller, or a band on the screen (device.mk)
 RING    ?= src/hassmic/ring.c
 # a screen's UI (screen.h): screen.c runs src/ui/ (libhmui.so, loaded by scripts/device/screen.dex) where there is one
@@ -144,7 +147,7 @@ DEFS    := -DVERSION='"$(VERSION)"' -DBUILD='"$(BUILD)"' -DBUILD_TIME='"$(BUILD_
            -DPLUGIN_INDEX='"$(PLUGIN_INDEX)"' -DPLUGINS_PUB='"$(PLUGINS_PUB_HEX)"' -DPLUGINS_PUB2='"$(PLUGINS_PUB2_HEX)"' -DPLUGINS_LEAST_INDEX=$(PLUGINS_LEAST_INDEX)LL \
            -DPLUGINS_LEAST_REVOKED=$(PLUGINS_LEAST_REVOKED)LL -DBUILD_EPOCH=$(BUILD_EPOCH)LL $(if $(RELEASE),-DRELEASE) \
            -DINSTALL_METHOD='"$(INSTALL_METHOD)"' -DWIFI_ROAMING=$(WIFI_ROAMING) $(if $(NATIVE_AUDIO_LIPC),-DNATIVE_AUDIO_LIPC) \
-           $(if $(filter 1,$(DISPLAYD)),$(if $(filter 1,$(STUBS)),,-DHASSMIC_DISPLAYD)) $(if $(filter 1,$(STUBS)),-DHASSMIC_STUBS)
+           $(if $(filter 1,$(DISPLAYD)),-DHASSMIC_DISPLAYD) $(if $(filter 1,$(STUBS)),-DHASSMIC_STUBS)
 # sdk/: the plugins' wire format (plugmsg.h), the same file their client library has
 CFLAGS  := -O2 -Wall -Wextra -fPIE -Isrc/include -Isdk $(DEFS)
 LDFLAGS := -pie -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--unresolved-symbols=ignore-in-shared-libs
@@ -231,9 +234,12 @@ ifeq ($(STUBS),1)
 # Written in the list's order, as assembly: the linker lists what it exports from the executable in the order it meets the
 # names in the libraries, and the integrated assembler would sort them by name; GNU as (still in r21e) keeps them.
 # Symbol table with a plain SysV hash for the same reason: a GNU hash table reorders it by bucket.
+#   T  a function the library defines          -> an empty function (bx lr)
+#   D  a data object it defines (typeinfo, a vtable) -> four zero bytes of the same name and type
+#   U  a symbol the executable provides         -> a data word referring to it
 $(STOCK)/%.so: devices/$(DEVICE)/stubs/%.syms
 	@mkdir -p $(STOCK)
-	awk 'BEGIN { print ".syntax unified\n.arch armv7-a\n.text" } $$1 == "T" { print ".globl " $$2 "\n.type " $$2 ", %function\n" $$2 ": bx lr" } $$1 == "U" { print ".pushsection .data\n.word " $$2 "\n.popsection" }' $< > $(STOCK)/$*.s
+	awk 'BEGIN { print ".syntax unified\n.arch armv7-a\n.text" } $$1 == "T" { print ".globl " $$2 "\n.type " $$2 ", %function\n" $$2 ": bx lr" } $$1 == "D" { print ".data\n.globl " $$2 "\n.type " $$2 ", %object\n.size " $$2 ", 4\n" $$2 ":\n.word 0\n.text" } $$1 == "U" { print ".pushsection .data\n.word " $$2 "\n.popsection" }' $< > $(STOCK)/$*.s
 	$(CC) -fno-integrated-as -shared -nostdlib -fuse-ld=lld -Wl,--hash-style=sysv -Wl,-soname,$*.so $(STOCK)/$*.s -o $@
 else
 $(STOCK)/%.so:
@@ -434,7 +440,7 @@ HASSMIC := src/hassmic/main.c src/hassmic/wyoming.c src/hassmic/proto_wyoming.c 
            src/third_party/monocypher.c src/third_party/freeaptx.c $(RNNOISE)
 HASSMIC_H := $(wildcard src/hassmic/*.h src/include/*.h) sdk/plugmsg.h build/.build-id
 
-DISPLAYD_NATIVE_OBJ := $(if $(filter 1,$(DISPLAYD)),$(if $(filter 1,$(STUBS)),,$(OUT)/displayd_native.o))
+DISPLAYD_NATIVE_OBJ := $(if $(filter 1,$(DISPLAYD)),$(OUT)/displayd_native.o)
 $(OUT)/displayd_native.o: src/hassmic/displayd_native.cpp src/hassmic/displayd_native.h build/.build-id
 	@mkdir -p $(@D)
 	$(CXX) -D_LIBCPP_ABI_NAMESPACE=__1 -std=c++17 -O2 -Wall -Wextra -fPIE -c $< -o $@
@@ -452,9 +458,14 @@ build/web_assets.c: tools/embed.py $(foreach w,$(WEB),$(firstword $(subst :, ,$(
 
 # SYSLIBS (device.mk): NDK system libraries a backend needs beside the stock ones (-lOpenSLES on checkers): they come
 # with the NDK, so no stubs are needed for them.
-$(OUT)/hassmic: $(HASSMIC) $(BOARD) $(AUDIO) $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(OUT)/libmbedtls.a $(addprefix $(STOCK)/,$(LIBS)) $(DISPLAYD_NATIVE_OBJ)
+# The native backend's libraries by path, not -L$(STOCK): -L would also take libc, libm, libdl and libunwind from
+# there, and a STUBS build (no stock libc) would then resolve the EABI helpers from compiler-rt where the firmware
+# link took them from the stock libc — the two binaries would differ.
+$(OUT)/hassmic: $(HASSMIC) $(BOARD) $(AUDIO) $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(OUT)/libmbedtls.a $(addprefix $(STOCK)/,$(LIBS)) $(DISPLAYD_NATIVE_OBJ) \
+                $(if $(DISPLAYD_NATIVE_OBJ),$(addprefix $(STOCK)/,$(DISPLAYD_LIBS)) $(STOCK)/libunwind.so)
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) $(MBEDTLS_INC) -Isrc/hassmic $(filter %.c,$^) $(DISPLAYD_NATIVE_OBJ) -o $@ $(LDFLAGS) $(OUT)/libmbedtls.a -lm -ldl $(SYSLIBS) $(addprefix $(STOCK)/,$(LIBS)) $(if $(DISPLAYD_NATIVE_OBJ),-L$(STOCK) -lPuffinUtils -lc++)
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) -Isrc/hassmic $(filter %.c,$^) $(DISPLAYD_NATIVE_OBJ) -o $@ $(LDFLAGS) $(OUT)/libmbedtls.a -lm -ldl $(SYSLIBS) $(addprefix $(STOCK)/,$(LIBS)) \
+	      $(if $(DISPLAYD_NATIVE_OBJ),$(addprefix $(STOCK)/,$(DISPLAYD_LIBS)) $(STOCK)/libunwind.so)
 
 # PC build for protocol tests: file audio backend, no wake word (SIGUSR1 triggers), fake sound and whisper detection, identity of $(DEVICE).
 # An object per file in build/host/, which both PC builds share: one cc over all files compiled them one after the
@@ -531,7 +542,7 @@ export HASSMIC_LOG_TOPICS = all
 # Building blocks of the Sendspin client, checked against reference implementations (aiohttp, python noiseprotocol).
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
-UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck displayd assistreply wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
+UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck displayd displayd_release assistreply wakealign wifimotion wifirssi ultrasound ambtemp jack spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed firmware kiosk backlight avahi hasslink stockreset ledc alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels glyph_map
@@ -676,6 +687,10 @@ unit-stopcheck:
 unit-displayd:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/displayd_test.c src/hassmic/displayd.c -lpthread -o build/displayd_test && build/displayd_test
+# the native DisplayD backend in a release build (tools/check-displayd.py): an ARM32 ELF that carries it passes, the
+# ways a build loses it fail, and a bundle with a link-time stand-in fails (the first Cheesecake beta came out dark)
+unit-displayd_release:
+	python3 tests/unit/displayd_release_test.py
 # the Assist reply's facts on the matrix (display_assist_replies setting): the extraction is pure and held to the
 # glyphs devices/cheesecake/LEDSegmentConfig.json has — temperatures with their symbol, a day's high and low, a
 # humidity or battery level, in German and English; anything the reply does not plainly state shows nothing

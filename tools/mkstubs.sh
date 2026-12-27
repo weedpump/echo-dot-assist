@@ -2,6 +2,7 @@
 # Writes devices/<codename>/stubs/<lib>.syms: per stock library what our device binaries need of it, in the library's own
 # symbol order:  "T name"  a function it defines that they call, or a symbol of theirs it defines as well (old toolchains'
 #                          _end, _edata, and main): the linker exports those from the executable;
+#                "D name"  a data object it defines that they refer to (C++ typeinfo and vtables of libc++);
 #                "U name"  a symbol of theirs it refers to (__emutls_get_address): exported the same way.
 # `make STUBS=1` builds stand-ins from these lists (same soname, empty functions, the same references) and links against
 # them instead of the firmware's: what CI does, where the firmware cannot be.  The binaries come out the same, byte for
@@ -29,13 +30,19 @@ for d in $DEVS; do
     for b in $BINS; do [ -f build/$d/$b ] && readelf -W --dyn-syms build/$d/$b | awk '$7 != "UND" && $7 != "Ndx" && $8 != "" { print $8 }'; done |
         sort -u > $T/exported
     mkdir -p devices/$d/stubs; rm -f devices/$d/stubs/*.syms
-    for l in $(sed -n 's/^LIBS *:= *//p' devices/$d/device.mk); do
+    libs=$(sed -n 's/^LIBS *:= *//p' devices/$d/device.mk)
+    if grep -q '^DISPLAYD *:= *1' devices/$d/device.mk; then
+        # the native DisplayD backend (displayd_native.cpp): Amazon's AipcWrapper, libc++, and libunwind, which the
+        # toolchain's own -lunwind takes from the stock library directory
+        libs="$libs $(sed -n 's/^DISPLAYD_LIBS *:= *//p' devices/$d/device.mk) libunwind.so"
+    fi
+    for l in $libs; do
         out=devices/$d/stubs/${l%.so}.syms
         readelf -W --dyn-syms firmware/$d/rootfs/system/lib/$l | awk -v need=$T/need -v exported=$T/exported -v lib=$l '
             BEGIN { while ((getline s < need) > 0) n[s] = 1; while ((getline s < exported) > 0) e[s] = 1 }
             $8 == "" || $7 == "Ndx" || seen[$8]++ { next }
             $7 == "UND" { if ($8 in e) print "U", $8; next }
-            ($8 in n) && $4 == "OBJECT" { print lib ": data symbol " $8 " imported, stubs only do functions" > "/dev/stderr"; exit 1 }
+            $4 == "OBJECT" && (($8 in n) || ($8 in e)) { print "D", $8; next }
             ($8 in n) || ($8 in e) { print "T", $8 }' > $out
         echo "$out: $(wc -l < $out) symbols"
     done

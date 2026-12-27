@@ -18,7 +18,6 @@ T WhisperApi_setEventHandler
 T WhisperApi_pushAudioEvent
 T PryonDecoder_NewSpotterAudioDecoder
 T PryonApi_SetLoggingCallback
-T PryonDecoder_SessionEnd
 T PryonApi_SetEnumeratedResultCallback
 T WhisperApi_deleteWhisperModelset
 T PryonDecoder_PushAudioEventSamples

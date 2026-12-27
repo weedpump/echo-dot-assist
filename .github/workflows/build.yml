@@ -219,6 +219,14 @@ jobs:
       # (on a model with firebreak's layer the layer's: the bundle's files and the policy files with them)
       - name: Content ID
         run: DEVICE=${{ matrix.device }} scripts/content-id.sh STUBS=1 > build/${{ matrix.device }}.content-id
+      # The native DisplayD backend is compiled and linked under STUBS=1 too (the matrix's release regression, which
+      # left a first beta with a dark display): the built daemon must carry its Amazon imports and the bundle no
+      # link-time stand-in.  Only models with the native backend (device.mk DISPLAYD) are asked.
+      - name: Native DisplayD backend
+        run: |
+          if grep -q '^DISPLAYD *:= *1' devices/${{ matrix.device }}/device.mk; then
+              python3 tools/check-displayd.py build/${{ matrix.device }}/hassmic build/${{ matrix.device }}/hassmic.bundle
+          fi
       # beside build/<device>/, not in it: the artifact's root is then build/ and it holds <device>/ itself, which the
       # release job needs (download-artifact puts a lone artifact's files straight into its path, without its name).
       # NOTICE (bundle.sh wrote it: scripts/notice.py) goes with the binaries, as their licences ask
@@ -518,6 +526,12 @@ jobs:
                   $v verify $RELEASE_PUB build/$d/hassmic.bundle build/$d/hassmic.bundle.sig > /dev/null ||
                       { echo "::error::$d: bundle does not verify against $RELEASE_PUB ($v): secret and public key differ (a fork: scripts/fork-release.sh), or the two otatools do"; rm -f secrets/release.key; exit 1; }
               done
+              # the release artifact itself carries the native DisplayD backend where the model has it, and no
+              # link-time stand-in (the first beta's Cheesecake came out with a dark matrix; tools/check-displayd.py)
+              if grep -q '^DISPLAYD *:= *1' devices/$d/device.mk; then
+                  python3 tools/check-displayd.py build/$d/hassmic build/$d/hassmic.bundle ||
+                      { echo "::error::$d: the release artifact lacks the native DisplayD backend or carries a stub library"; rm -f secrets/release.key; exit 1; }
+              fi
               cp build/$d/hassmic.bundle dist/hassmic-$d.bundle; cp build/$d/hassmic.bundle.sig dist/hassmic-$d.bundle.sig
               cp $c dist/hassmic-$d.content-id
               # the layer for firebreak (device.conf LAYER=1), from the same files and the same key: held to the build job's, as the bundle is

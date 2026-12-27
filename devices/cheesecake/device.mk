@@ -6,6 +6,10 @@ NATIVE_AUDIO_LIPC := 1
 DISPLAYD := 1
 WAKE   := src/hassmic/wake_pryon.c
 LIBS   := libmixerAPI.so libpryon.so libopus.so libz.so
+# The native DisplayD backend (displayd_native.cpp) is C++ and calls Amazon's AipcWrapper through
+# libPuffinUtils.so; libunwind.so comes from the toolchain's own -lunwind, recorded as a dependency so the
+# STUBS build makes a stand-in for it too (the real one is in firmware/cheesecake/rootfs/system/lib).
+DISPLAYD_LIBS := libPuffinUtils.so libc++.so
 LEDSHIM := 1
 
 # The MT7653 receive path and module ABI match Cannoli's 5.4.86 driver build.
