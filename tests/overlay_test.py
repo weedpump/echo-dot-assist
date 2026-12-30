@@ -89,20 +89,31 @@ with tempfile.TemporaryDirectory() as t:
     check(hashlib.sha256(first).hexdigest() == hashlib.sha256(again).hexdigest(), "the same bundle gives the same layer, byte for byte")
     check(os.stat(f"{t}/one.zip").st_mode & 0o777 == 0o644 and read(f"{t}/one.zip") == first, "the layer is rewritten in place, readable by all")
 
-    # the update key is the key the bundle is signed with
+    # the update key is the key the bundle is signed with: RELEASE_PUB as scripts/lib/device.sh release_load reads it
+    # (keys/release.conf, a fork's own secrets/fork.conf over it)
     sys.path.insert(0, os.path.join(ROOT, "scripts")); import overlay
-    release = os.path.join(ROOT, "keys/release.pub")
+    named_pub = None
+    for conf in ("keys/release.conf", "secrets/fork.conf"):
+        path = os.path.join(ROOT, conf)
+        if not os.path.isfile(path): continue
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                found = re.match(r"RELEASE_PUB=([A-Za-z0-9._/-]+)\s*(?:#.*)?$", line)
+                if found: named_pub = found[1]
+    release = os.path.join(ROOT, named_pub)
+    check(named_pub is not None and os.path.isfile(release) and len(read(release)) == 32 and overlay.release_pub() == release,
+          f"RELEASE_PUB is read as device.sh reads it: keys/release.conf, a fork's secrets/fork.conf over it ({named_pub})")
     done = run(L + ["pack", f"{t}/hassmic.bundle", f"{t}/project.zip"])
     with zipfile.ZipFile(f"{t}/project.zip") as z: mine = z.read("update.pub")
     check(done.returncode == 0 and mine == read(release) and len(mine) == 32 and "release key" in done.stdout,
-          "a bundle no secrets/update.pub here signed gets the release key's public half, keys/release.pub")
+          f"a bundle no secrets/update.pub here signed gets the release key's public half, {named_pub}")
     run(O + ["keygen", f"{t}/other.key", f"{t}/other.pub"])
     chosen = overlay.update_key(f"{t}/hassmic.bundle", None, owner=f"{t}/key.pub", release=release)
     check(chosen == (f"{t}/key.pub", f"the owner's, {t}/key.pub: it signed this bundle"),
           "the key where the owner's update key lives, when its signature is on the bundle")
     chosen = overlay.update_key(f"{t}/hassmic.bundle", None, owner=f"{t}/other.pub", release=release)
     check(chosen == (release, "the release key's public half"), "the release key's public half when the owner's did not sign the bundle")
-    check(overlay.update_key(f"{t}/hassmic.bundle", "keys/release.pub") == (release, "named") and
+    check(overlay.update_key(f"{t}/hassmic.bundle", "keys/release.pub") == (os.path.join(ROOT, "keys/release.pub"), "named") and
           overlay.release_pub() == release, "a named key is taken as named; RELEASE_PUB is read as device.sh reads it")
     done = run(L + ["pack", f"{t}/hassmic.bundle", f"{t}/mine.zip", f"{t}/key.pub"])
     with zipfile.ZipFile(f"{t}/mine.zip") as z: mine = z.read("update.pub")
