@@ -262,8 +262,9 @@ The Echo then provides what ESPHome's `ble_adv_proxy` does, so ha-ble-adv discov
 - the event `esphome.ble_adv.raw_adv` with `raw` and `orig` for received advertisements, with duplicate filtering
   and the ignored MACs, IDs and advertisements.
 
-Advertisements are sent as non-connectable packets (up to 31 bytes), one after another, each for its duration and
-repeated as asked, and stop by themselves. While the Echo advertises for [setting up from a phone](Setting-up-from-a-phone.md)
+Advertisements are sent as non-connectable packets (up to 31 bytes), one after another, with at least 100 ms between
+transmissions; identical repeats are combined into one continuous burst, short requests stay on the air long enough
+for a transmission, and each burst stops by itself. While the Echo advertises for [setting up from a phone](Setting-up-from-a-phone.md)
 or a phone is connected to it for that, sending pauses and resumes afterwards. The Bluetooth proxy, GATT connections,
 Bluetooth audio, Assist, Music Assistant and updates keep working; the BLE advertising proxy also works while
 **Features › Bluetooth proxy** is switched off.

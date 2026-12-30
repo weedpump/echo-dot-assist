@@ -362,6 +362,19 @@ Run in this order. Each step says what it proves.
       refused, dropped while waiting, a close never confirmed, the controller lost).  `tests/fake_ha_bt_proxy.py`
       holds the order for HA's disconnect, the device's (Disconnection Complete 0x08) and a failed connect (LE
       Connection Complete 0x3e); all three failed with the old order.  Not tried with a lock.
+- [~] BLE Advertising Proxy, hardware fix (2026-12-30, first Echo Dot 3 test): ha-ble-adv discovered the proxy, received
+      and decoded the remote and guessed LampSmart Pro V2, but validation failed: the Dot 3's controller refused
+      ADV_NONCONN_IND with HCI 0x12 (Invalid HCI Command Parameters) on command 0x2006 for ha-ble-adv's short intervals
+      (20-80 ms), while a direct duration 200 ms call worked after toggling the feature. Cause and fix in `ble.c`:
+      ADV_NONCONN_IND interval now at least 0xa0 (100 ms, capped at 0x4000) independent from the requested on-time;
+      identical adjacent repeats (also ha-ble-adv's split service calls) coalesce into one continuous burst of
+      repeat * duration, with at least interval + 50 ms (advertising jitter and scheduling margin), and the on-time
+      starts only after parameters/data/enable succeeded; the first event is therefore reached for short requests too.
+      Attempts are bounded: permanent HCI errors (0x01/0x12/0x20) drop the packet at once, temporary ones retry three
+      times 100 ms apart, then drop and continue the FIFO. Debug logs on LOG_BLUETOOTH for start, end, interval,
+      duration, extension; stderr for HCI failure with command/status/attempt. `tests/fake_ha_ble_adv.py`'s controller
+      now rejects invalid ADV_NONCONN_IND intervals with Command Complete 0x12, injects permanent/temporary HCI failures,
+      and tests coalescing, short durations, bounds and logs. Not yet retested on the Echo after this fix.
 - [~] BLE Advertising Proxy (2026-12-30): new optional feature `ble_adv_proxy` ("BLE Advertising Proxy", Features, off by
       default, exported), compatible with Home Assistant's ha-ble-adv and ESPHome's ble_adv_proxy component. `bleadv.c`
       translates `setup_svc_v0`, `adv_svc` and `adv_svc_v1` (typed ExecuteService arguments: float/int/string/arrays) to

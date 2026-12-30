@@ -2,6 +2,17 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — BLE Advertising Proxy: works on Echo Dot 3 hardware
+
+- **Fixed the BLE Advertising Proxy on older Bluetooth controllers.** The Echo Dot 3 refused non-connectable raw
+  advertisements with short intervals ("Invalid HCI Command Parameters"); raw advertisements now use an advertising
+  interval of at least 100 ms, independent of the requested duration.
+- Short requests from ha-ble-adv are kept on the air long enough for at least one transmission, and repeated identical
+  packets are sent as one continuous burst instead of restarting advertising for every repeat. The send time starts
+  after the controller accepted the advertisement.
+- Invalid packets or permanent controller errors no longer block later advertisements in the queue; temporary errors
+  are retried a limited number of times. The log now records start, end, interval, duration and HCI errors.
+
 ## 2026-12-30 — BLE Advertising Proxy
 
 - **New feature: BLE Advertising Proxy** (settings page, Features, off by default), compatible with Home Assistant's

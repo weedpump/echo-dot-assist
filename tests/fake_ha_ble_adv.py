@@ -3,11 +3,13 @@
 HCI controller of tests/fake_improv.py (HASSMIC_BT_DEV): off by default and independent of the Bluetooth proxy; the
 feature adds the text sensor ble_adv_proxy_name (= node name), the services setup_svc_v0, adv_svc and adv_svc_v1 with
 ESPHome's argument names and types, and the event esphome.ble_adv.raw_adv (raw, orig).  Advertising: raw payload bytes
-exactly as given (not connectable, ADV_NONCONN_IND), ESPHome's interval choice, repeated payloads in queue order, each
-stopped after its duration, automatic end, v0's three repeats at duration/3, validation of hex/length/duration/repeat,
-and switching the feature off stops a running advertisement and removes its entities.  Receiving: setup required,
-ignored MACs, ignored 16-bit IDs, prefix duplicate filtering with sliding expiry, ignored advertisements from
-adv_svc_v1, and the scanner running for the feature even with the Bluetooth proxy off while its proxy stays intact."""
+exactly as given (not connectable, ADV_NONCONN_IND), advertising interval at least 0xa0 (the fake controller refuses
+less with HCI 0x12, as the Echo Dot 3 did), identical repeats coalesced into one continuous burst, a guaranteed minimum
+on-time for short ha-ble-adv requests, queue order, automatic end, v0's three repeats at duration/3, validation of
+hex/length/duration/repeat, bounded retries and a bad packet not blocking the FIFO, debug logs, and switching the
+feature off stops a running advertisement and removes its entities.  Receiving: setup required, ignored MACs, ignored
+16-bit IDs, prefix duplicate filtering with sliding expiry, ignored advertisements from adv_svc_v1, and the scanner
+running for the feature even with the Bluetooth proxy off while its proxy stays intact."""
 import asyncio, os, struct, tempfile, threading, time
 from aioesphomeapi import APIClient, TextSensorInfo, TextSensorState
 from esphome_common import check, until, sync, run
@@ -30,17 +32,38 @@ def adv_uuid(uuid, data=b"\x11\x22"):
 
 
 class AdvController(Controller):
-    """The controller recording every HCI command with its time; scan enable tracked; advertisements injected."""
+    """The controller recording every HCI command with its time; scan enable tracked; advertisements injected.
+    Like the Echo Dot 3's controller, ADV_NONCONN_IND with an advertising interval below 0xa0 units (100 ms) or above
+    0x4000 is refused with Command Complete status 0x12 (Invalid HCI Command Parameters).  fail_next injects HCI
+    failures (op, status, count)."""
 
     def __init__(self):
         self.ops, self.lock2, self.scan = [], threading.Lock(), 0
+        self.bad_adv_params, self.fail_ops = 0, []
         super().__init__()
 
+    def fail_next(self, op, status, count=1):
+        with self.lock2:
+            self.fail_ops.append([op, status, count])
+
     def command(self, op, par):
+        reject = None
         with self.lock2:
             self.ops.append((time.monotonic(), op, bytes(par)))
             if op == OP_SCAN_ENABLE:
                 self.scan = par[0] if par else 0
+            if op == OP_ADV_PARAMS and len(par) >= 15 and par[4] == 0x03:
+                lo, hi = struct.unpack("<HH", par[:4])
+                if lo < 0xA0 or hi < 0xA0 or lo > 0x4000 or hi > 0x4000 or lo > hi:
+                    self.bad_adv_params += 1
+                    reject = 0x12
+            if reject is None and self.fail_ops and self.fail_ops[0][0] == op:
+                reject = self.fail_ops[0][1]
+                if self.fail_ops[0][2] <= 1: self.fail_ops.pop(0)
+                else: self.fail_ops[0][2] -= 1
+        if reject is not None:
+            self.event(0x0e, struct.pack("<BHB", 1, op, reject))
+            return
         super().command(op, par)
 
     def mark(self):
@@ -70,6 +93,20 @@ def adv_data_seq(cmds):
 
 def enable_seq(cmds):
     return [p[0] for _, op, p in adv_ops(cmds) if op == OP_ADV_ENABLE]
+
+
+def adv_durations(cmds):
+    out, start = [], None
+    for t, op, p in adv_ops(cmds):
+        if op == OP_ADV_ENABLE and p[0] == 1:
+            start = t
+        elif op == OP_ADV_ENABLE and p[0] == 0 and start is not None:
+            out.append(t - start); start = None
+    return out
+
+
+def adv_params(cmds):
+    return [struct.unpack("<HH", p[:4]) + (p[4],) for _, op, p in adv_ops(cmds) if op == OP_ADV_PARAMS]
 
 
 def waits_off(ctl, timeout=3.0):
@@ -201,51 +238,79 @@ async def main(e):
     await sync(cli); await asyncio.sleep(0.2)
     check(len(events) == n, "the same ID as a company ID (AD 0xFF) is filtered too")
 
-    # ---- advertising: v1 repeats, non-connectable, ESPHome interval, exact bytes, queue order, automatic stop
+    # ---- advertising: coalesced repeats, non-connectable, interval >= 0xa0, exact bytes, automatic stop
     raw_a = bytes.fromhex(SAMPLE)
     mark = ctl.mark()
     await cli.execute_service(sv["adv_svc_v1"], {"raw": SAMPLE, "duration": 80.0, "repeat": 3.0,
                                                  "ignored_advs": [], "ignored_duration": 0.0})
     await sync(cli)
-    check(await finished(ctl, mark, 3), "three repeats sent, then stopped")
+    check(await finished(ctl, mark, 1), "three repeats sent as one burst, then stopped")
     cmds = adv_ops(ctl.since(mark))
-    check(enable_seq(cmds) == [1, 0, 1, 0, 1, 0], f"each of the 3 repeats enabled then disabled: {enable_seq(cmds)}")
-    params = [p for _, op, p in cmds if op == OP_ADV_PARAMS]
-    check(len(params) == 3 and all(p[4] == 0x03 and struct.unpack("<HH", p[:4]) == (128, 128) for p in params),
-          f"ADV_NONCONN_IND, interval 1.6 x 80 = 128 units (0x80): {[(p[4], struct.unpack('<HH', p[:4])) for p in params]}")
-    check(all(d == raw_a for d in adv_data_seq(ctl.since(mark))) and len(adv_data_seq(ctl.since(mark))) == 3,
-          "advertising data is the raw packet byte for byte")
-    ons = [t for t, op, p in cmds if op == OP_ADV_ENABLE and p[0] == 1]
-    offs = [t for t, op, p in cmds if op == OP_ADV_ENABLE and p[0] == 0]
-    check(len(ons) == 3 and len(offs) == 3 and all(0.04 <= o - s <= 0.6 for s, o in zip(ons, offs))
-          and 0.16 <= offs[-1] - ons[0] <= 1.5,
-          f"each repeat lasted about 80 ms ({(offs[0] - ons[0]) * 1000:.0f} ms), total {(offs[-1] - ons[0]) * 1000:.0f} ms")
-    nops = len(ctl.since(mark))
-    await asyncio.sleep(0.2)
+    check(enable_seq(cmds) == [1, 0], f"identical repeats coalesced into one enable/disable: {enable_seq(cmds)}")
+    params = adv_params(cmds)
+    check(len(params) == 1 and params[0] == (160, 160, 0x03),
+          f"ADV_NONCONN_IND with interval clamped to 0xa0 (100 ms): {params}")
+    check(adv_data_seq(ctl.since(mark)) == [raw_a], "advertising data is the raw packet byte for byte")
+    ds = adv_durations(cmds)
+    check(len(ds) == 1 and 0.17 <= ds[0] <= 1.0,
+          f"3 x 80 ms = 240 ms continuous on-time: {ds[0] * 1000:.0f} ms")
+    nops = len(ctl.since(mark)); await asyncio.sleep(0.2)
     check(not [op for _, op, _ in ctl.since(mark)[nops:] if op in (OP_ADV_DATA, OP_ADV_ENABLE)],
-          "nothing left advertising after the queue ended")
+          "nothing left advertising after the burst ended")
+    check(ctl.bad_adv_params == 0, "no invalid ADV_NONCONN_IND parameters reached the controller")
 
-    # queue: two service calls quickly, A twice then B, in order
-    adv_a = raw_a; adv_b = adv_name("Queued")
+    # short ha-ble-adv request (duration 20 ms, repeat 3): interval 0xa0, on-time extended past interval + jitter
+    mark = ctl.mark()
+    await cli.execute_service(sv["adv_svc_v1"], {"raw": raw_a.hex(), "duration": 20.0, "repeat": 3.0,
+                                                 "ignored_advs": [], "ignored_duration": 0.0})
+    await sync(cli)
+    check(await finished(ctl, mark, 1), "short request advertised")
+    cmds = adv_ops(ctl.since(mark))
+    check(enable_seq(cmds) == [1, 0] and adv_params(cmds) == [(160, 160, 0x03)]
+          and adv_data_seq(ctl.since(mark)) == [raw_a],
+          f"short duration 20 ms: interval 0xa0, one burst: {adv_params(cmds)}")
+    ds = adv_durations(cmds)
+    check(len(ds) == 1 and 0.14 <= ds[0] <= 0.6,
+          f"short burst lasts at least interval + 50 ms margin (150 ms): {ds[0] * 1000:.0f} ms")
+    check(await until(lambda: "raw advertising start:" in e.log() and "on for 150 ms" in e.log(), 2),
+          "debug log names interval and effective on-time")
+
+    # queue order: two bursts A then B; identical split service calls merge into one continuous burst
+    adv_a, adv_b = raw_a, adv_name("Queued")
     mark = ctl.mark()
     await cli.execute_service(sv["adv_svc_v1"], {"raw": adv_a.hex(), "duration": 60.0, "repeat": 2.0,
                                                  "ignored_advs": [], "ignored_duration": 0.0})
     await cli.execute_service(sv["adv_svc_v1"], {"raw": adv_b.hex(), "duration": 60.0, "repeat": 1.0,
                                                  "ignored_advs": [], "ignored_duration": 0.0})
     await sync(cli)
-    check(await finished(ctl, mark, 3), "queued calls advertised one after the other")
-    seq = adv_data_seq(ctl.since(mark))
-    check(seq[:3] == [adv_a, adv_a, adv_b], f"queue order A, A, B: {[x.hex()[:12] for x in seq]}")
+    check(await finished(ctl, mark, 2), "queued calls advertised one after the other")
+    check(adv_data_seq(ctl.since(mark)) == [adv_a, adv_b],
+          f"queue order A then B: {[x.hex()[:12] for x in adv_data_seq(ctl.since(mark))]}")
+    check(adv_params(ctl.since(mark)) == [(160, 160, 0x03)] * 2, "both short bursts clamped to interval 0xa0")
+    split = adv_name("Split")
+    mark = ctl.mark()
+    await cli.execute_service(sv["adv_svc_v1"], {"raw": split.hex(), "duration": 100.0, "repeat": 2.0,
+                                                 "ignored_advs": [], "ignored_duration": 0.0})
+    await sync(cli)
+    check(await until(lambda: ctl.adv["on"] == 1, 1), "first split burst started")
+    await cli.execute_service(sv["adv_svc_v1"], {"raw": split.hex(), "duration": 100.0, "repeat": 3.0,
+                                                 "ignored_advs": [], "ignored_duration": 0.0})
+    await sync(cli)
+    check(await finished(ctl, mark, 1), "second identical call merged while the burst played")
+    cmds = adv_ops(ctl.since(mark)); ds = adv_durations(cmds)
+    check(enable_seq(cmds) == [1, 0] and adv_data_seq(ctl.since(mark)) == [split]
+          and adv_params(cmds) == [(160, 160, 0x03)] and len(ds) == 1 and 0.35 <= ds[0] <= 1.3,
+          f"identical split calls became one burst (~500 ms): {ds[0] * 1000:.0f} ms, enables {enable_seq(cmds)}")
 
-    # v0: three repeats of duration/3, interval from that duration, and the sent packet suppressed as a duplicate
+    # v0: three repeats of duration/3 coalesced, and the sent packet suppressed as a duplicate
     mark = ctl.mark()
     await cli.execute_service(sv["adv_svc"], {"raw": adv_b.hex(), "duration": 120.0})
     await sync(cli)
-    check(await finished(ctl, mark, 3), "adv_svc: three repeats")
+    check(await finished(ctl, mark, 1), "adv_svc: one coalesced burst")
     cmds = adv_ops(ctl.since(mark))
-    check(enable_seq(cmds) == [1, 0, 1, 0, 1, 0] and adv_data_seq(ctl.since(mark)) == [adv_b] * 3
-          and all(struct.unpack("<HH", p[:4]) == (64, 64) for _, op, p in cmds if op == OP_ADV_PARAMS),
-          "adv_svc: 3 x 40 ms repeats, interval 64 units (0x40)")
+    check(enable_seq(cmds) == [1, 0] and adv_data_seq(ctl.since(mark)) == [adv_b]
+          and adv_params(cmds) == [(160, 160, 0x03)],
+          "adv_svc: 3 x 40 ms coalesced, interval clamped to 0xa0")
     n = len(events)
     ctl.advert(0x010203040509, adv_b)
     await sync(cli); await asyncio.sleep(0.2)
@@ -287,7 +352,7 @@ async def main(e):
     mark = ctl.mark()
     await cli.execute_service(sv["adv_svc"], {"raw": adv_name("Good").hex(), "duration": 30.0})
     await sync(cli)
-    check(await finished(ctl, mark, 3) and adv_data_seq(ctl.since(mark)) == [adv_name("Good")] * 3,
+    check(await finished(ctl, mark, 1) and adv_data_seq(ctl.since(mark)) == [adv_name("Good")],
           "a valid adv_svc after refused calls still works")
 
     # malformed service arguments (missing/wrong types) are refused without touching the controller
@@ -299,6 +364,56 @@ async def main(e):
     await sync(cli); await asyncio.sleep(0.15)
     check(not [op for _, op, _ in ctl.since(mark) if op in (OP_ADV_DATA, OP_ADV_ENABLE)],
           "malformed service arguments refused")
+
+    # ---- HCI failures: permanent 0x12 drops the packet at once, the next queued one still plays
+    perm, nxt = adv_name("PermFail"), adv_name("AfterPerm")
+    mark = ctl.mark()
+    ctl.fail_next(OP_ADV_PARAMS, 0x12, 1)
+    await cli.execute_service(sv["adv_svc_v1"], {"raw": perm.hex(), "duration": 60.0, "repeat": 1.0,
+                                                 "ignored_advs": [], "ignored_duration": 0.0})
+    await cli.execute_service(sv["adv_svc_v1"], {"raw": nxt.hex(), "duration": 60.0, "repeat": 1.0,
+                                                 "ignored_advs": [], "ignored_duration": 0.0})
+    await sync(cli)
+    t0 = time.monotonic()
+    check(await finished(ctl, mark, 1, timeout=1.5) and adv_data_seq(ctl.since(mark)) == [nxt],
+          f"permanent HCI 0x12 dropped the first packet, the next was advertised: {[x.hex()[:12] for x in adv_data_seq(ctl.since(mark))]}")
+    check(time.monotonic() - t0 < 1.0, "a permanent HCI failure does not block the queue")
+    check(await until(lambda: "command 2006, HCI status 0x12, attempt 1/3 (permanent, packet dropped)" in e.log(), 2),
+          "HCI failure logged with command, status and attempt")
+
+    # temporary failure: retried up to 3 times with 100 ms delay, succeeds on the third attempt
+    retry = adv_name("Retry")
+    mark = ctl.mark()
+    ctl.fail_next(OP_ADV_ENABLE, 0x0c, 2)
+    t0 = time.monotonic()
+    await cli.execute_service(sv["adv_svc_v1"], {"raw": retry.hex(), "duration": 20.0, "repeat": 1.0,
+                                                 "ignored_advs": [], "ignored_duration": 0.0})
+    await sync(cli)
+    check(await finished(ctl, mark, 1, timeout=2.0) and enable_seq(ctl.since(mark)) == [1, 1, 1, 0]
+          and adv_data_seq(ctl.since(mark)) == [retry] * 3,
+          f"two temporary HCI failures retried, third attempt worked: enables {enable_seq(ctl.since(mark))}")
+    check(0.18 <= time.monotonic() - t0 <= 1.3, "temporary retries waited 100 ms each, not 5 s")
+    check(await until(lambda: "attempt 1/3 (temporary, retrying in 100 ms)" in e.log()
+                      and "attempt 2/3 (temporary, retrying in 100 ms)" in e.log(), 2),
+          "temporary HCI failures logged with attempt and retry delay")
+
+    # three temporary failures drop the packet; the next queued one still plays
+    exhausted, after = adv_name("Exhaust"), adv_name("AfterTemp")
+    mark = ctl.mark()
+    ctl.fail_next(OP_ADV_ENABLE, 0x0c, 3)
+    t0 = time.monotonic()
+    await cli.execute_service(sv["adv_svc_v1"], {"raw": exhausted.hex(), "duration": 20.0, "repeat": 1.0,
+                                                 "ignored_advs": [], "ignored_duration": 0.0})
+    await cli.execute_service(sv["adv_svc_v1"], {"raw": after.hex(), "duration": 20.0, "repeat": 1.0,
+                                                 "ignored_advs": [], "ignored_duration": 0.0})
+    await sync(cli)
+    check(await finished(ctl, mark, 1, timeout=2.5) and adv_data_seq(ctl.since(mark))[-1] == after
+          and enable_seq(ctl.since(mark))[-2:] == [1, 0],
+          f"three temporary failures dropped the packet, queue went on: enables {enable_seq(ctl.since(mark))}")
+    check(time.monotonic() - t0 <= 1.5, "exhausted retries do not block the FIFO")
+    check(await until(lambda: "command 200a, HCI status 0x0c, attempt 3/3 (retries exhausted, packet dropped)" in e.log(), 2),
+          "exhausted retries logged")
+    check(ctl.bad_adv_params == 0, "the controller never received an invalid ADV_NONCONN_IND interval")
 
     # ---- coexistence: Bluetooth proxy still scans and forwards advertisements while raw advertising runs
     prox = []
