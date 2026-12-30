@@ -1007,6 +1007,13 @@ static int settings_write(void)
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
+        } else if (i >= DISPLAY_ON && i <= DISPLAY_ASSIST_REPLIES && !present(i)) {
+            /* This fork's DisplayD settings (displayd.c): not active while display.c drives the matrix, but what the
+             * file says stays, for the features not ported onto display.c yet (uppercase, Assist replies, text timeout).
+             * With the DisplayD backend on (a PC test) present() is true and the setting saves as any other. */
+            char own[64];
+            if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
+            continue;
         } else { if (!present(i)) continue; format(&table[i], v, sizeof v); }
         fprintf(s.f, "%s=%s\n", table[i].name, v);
     }
@@ -1111,6 +1118,23 @@ void settings_load(void)
         if (saved_display_adaptive >= 0) displayd_adaptive(saved_display_adaptive);
         displayd_time_format(display_clock_24h);
         displayd_on(saved_display_on >= 0 ? saved_display_on : 1);
+    }
+    /* The matrix's settings before display.c drove the LEDs (this fork's DisplayD backend): an update keeps the saved
+     * choices, carried over once to the clock_* settings that replace them.  The new keys' own values always win. */
+    {
+        static const struct { enum id old_id, new_id; int invert; } carry[] = {
+            { DISPLAY_ON, CLOCK_ON, 0 }, { DISPLAY_LEVEL, CLOCK_LEVEL, 0 },
+            { DISPLAY_ADAPTIVE, CLOCK_AUTO, 0 }, { DISPLAY_CLOCK_24H, CLOCK_12H, 1 },
+        };
+        char old_v[24]; int x, changed = 0;
+        for (size_t k = 0; k < sizeof carry / sizeof *carry; k++) {
+            if (peek_in("config", table[carry[k].new_id].name, NULL, old_v, sizeof old_v) == 0) continue;  /* already set */
+            if (peek_in("config", table[carry[k].old_id].name, NULL, old_v, sizeof old_v) != 0) continue;  /* never set */
+            if (parse(&table[carry[k].old_id], old_v, &x)) continue;
+            put(carry[k].new_id, carry[k].invert ? !x : x);
+            changed = 1;
+        }
+        if (changed) settings_save();
     }
     char own[8];
     if (peek_in("config", table[SOUND_TOUCH].name, NULL, own, sizeof own) && !core_wake_sound(-1)) { wake_sound_was_all(); settings_save(); }
