@@ -1458,7 +1458,13 @@ display_frame() {
 displayd_look() { [ "$(getprop init.svc.$DISPLAY_SERVICE)" = running ] && stop $DISPLAY_SERVICE; }
 displayd_watch() {
     [ -n "$DISPLAY_SERVICE" ] && [ -f $DISPLAY_OURS ] || return 0
-    while :; do displayd_look; sleep 5; done
+    local n=0
+    while :; do
+        displayd_look
+        # the start's first 15 s every second: stock's displayd comes back right after display_frame when alexa-off.sh
+        # sets BOOT_COMPLETED (init.displayd.rc's trigger), and a 5 s gap left it drawing over ours for seconds
+        if [ $n -lt 15 ]; then sleep 1; n=$((n + 1)); else sleep 5; fi
+    done
 }
 # <<< display
 

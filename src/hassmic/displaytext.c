@@ -110,14 +110,21 @@ int display_font_builtin(struct display_font *f)
     return 0;
 }
 
-const struct display_glyph *display_font_glyph(const struct display_font *f, uint32_t cp)
+static int encode_cp(uint32_t cp, char ch[8])
 {
-    char ch[8]; int n = 0;
+    int n = 0;
     if (cp < 0x80) ch[n++] = (char)cp;
     else if (cp < 0x800) { ch[n++] = (char)(0xc0 | (cp >> 6)); ch[n++] = (char)(0x80 | (cp & 0x3f)); }
     else if (cp < 0x10000) { ch[n++] = (char)(0xe0 | (cp >> 12)); ch[n++] = (char)(0x80 | ((cp >> 6) & 0x3f)); ch[n++] = (char)(0x80 | (cp & 0x3f)); }
     else { ch[n++] = (char)(0xf0 | (cp >> 18)); ch[n++] = (char)(0x80 | ((cp >> 12) & 0x3f)); ch[n++] = (char)(0x80 | ((cp >> 6) & 0x3f)); ch[n++] = (char)(0x80 | (cp & 0x3f)); }
     ch[n] = 0;
+    return n;
+}
+
+const struct display_glyph *display_font_glyph(const struct display_font *f, uint32_t cp)
+{
+    char ch[8];
+    encode_cp(cp, ch);
     int i = find_slot(f, ch);
     return i >= 0 ? &f->g[i] : NULL;
 }
@@ -199,11 +206,7 @@ static const struct display_glyph *lookup_or_fallback(const struct display_font 
 {
     const struct display_glyph *g = display_font_glyph(f, cp);
     if (g) return g;
-    int n = 0;
-    if (cp < 0x80) cbuf[n++] = (char)cp;
-    else if (cp < 0x800) { cbuf[n++] = (char)(0xc0 | (cp >> 6)); cbuf[n++] = (char)(0x80 | (cp & 0x3f)); }
-    else { cbuf[n++] = (char)(0xe0 | (cp >> 12)); cbuf[n++] = (char)(0x80 | ((cp >> 6) & 0x3f)); cbuf[n++] = (char)(0x80 | (cp & 0x3f)); }
-    cbuf[n] = 0;
+    encode_cp(cp, cbuf);
     char up[8]; if (display_upper(up, sizeof up, cbuf) > 0) {
         const char *p = up; uint32_t ucp;
         if (display_utf8_next(&p, up + strlen(up), &ucp) > 0 && *p == 0) {

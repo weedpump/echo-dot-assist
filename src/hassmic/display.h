@@ -49,7 +49,7 @@ void display_assist_clear(void);
 #define DISPLAY_MUSIC_SENDSPIN 1
 #define DISPLAY_MUSIC_A2DP 2
 void display_music_playing(int source, int on);
-int  display_music_title(int source, const char *artist, const char *title);
+int  display_music_title(int source, const char *artist, const char *title);   /* -1: refused or not the active source */
 void display_volume(int level);           /* 0..100: the level for 3 s, then what showed before (timers stay above) */
 
 /* Parts of display.c for the unit test.  Stock's brightness table (led_display_config.json): per step what a lit dot's

@@ -482,8 +482,15 @@ static void music(void)
     display_music_playing(DISPLAY_MUSIC_A2DP, 1);
     check(wait_away("O - X", 0, 2500), "A2DP starts: Sendspin's title gone at once");
     check(display_music_title(DISPLAY_MUSIC_A2DP, "p", "x") == 0 && wait_canvas("P - X", 0, 0, 2000), "A2DP's title shows");
+    /* a late title from the source that is not playing is ignored (no stale title after a switch) */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "z", "y") == -1, "a title of the inactive source is refused");
+    usleep(300000);
+    check(settled() && canvas_is("P - X", 0, 0), "the active source's title is still the one shown");
     display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
     check(wait_away("P - X", 0, 2500), "Sendspin starts: A2DP's title gone at once");
+    check(display_music_title(DISPLAY_MUSIC_A2DP, "q", "r") == -1, "A2DP's late title while Sendspin plays is refused");
+    usleep(300000);
+    check(settled() && !canvas_is("Q - R", 0, 0), "and does not appear");
     display_music_title(DISPLAY_MUSIC_SENDSPIN, "n", "x");
     check(wait_canvas("N - X", 0, 0, 2000), "Sendspin's new title shows");
     /* the old source reporting a stop does not touch the active one */
@@ -496,12 +503,12 @@ static void music(void)
     check(wait_canvas(pause, 0, 0, 2500), "stopped: the pause mark");
     check(wait_away(pause, 0, 3800), "after two seconds the face is back");
     /* pause interrupted by play at once */
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
     check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "title shown");
     display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
     check(wait_canvas(pause, 0, 0, 2500), "pause mark");
     display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
-    wait_canvas("A - C", 0, 0, 2500);      /* playing again keeps the line it had (no title sent: empty) */
-    check(wait_away(pause, 0, 1500), "played again within the two seconds: the pause mark gone");
+    check(wait_away(pause, 0, 1500) && wait_away("A - C", 0, 1500), "played again within the two seconds: pause mark gone and the old title cleared");
     display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c");
 
     /* timers over music, clock_show's hold over music; both give the title back */
@@ -623,6 +630,41 @@ static void assist(void)
     display_font_free(&tfont);
 }
 
+/* Thread safety: web, ESPHome, Assist, Sendspin and Bluetooth set texts and settings while the display thread draws;
+ * the font loads under pthread_once even when the first callers race display_start; nothing crashes, the end is dark. */
+static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static volatile int hammer_done;
+static void *hammer(void *arg)
+{
+    int id = (int)(intptr_t)arg;
+    char e[80];
+    while (!hammer_done) {
+        if (id == 0) { display_text_show("Caf\xc3\xa9 \xe2\x98\x81", 2, 0); display_assist_show("45%", 1); }
+        else if (id == 1) { display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1); display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "b");
+                            display_music_playing(DISPLAY_MUSIC_A2DP, 1); display_music_title(DISPLAY_MUSIC_A2DP, "c", "d"); }
+        else if (id == 2) { display_volume(42 + (int)(mono_ms() % 10)); display_uppercase(id & 1); }
+        else { display_show(id & 1 ? "21\xc2\xb0" "C sun" : "cloud", 1, e, sizeof e); display_volume(7); }
+        usleep(1500);
+    }
+    return NULL;
+}
+
+static void concurrent(void)
+{
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    pthread_t th[4];
+    for (int i = 0; i < 4; i++) check(!pthread_create(&th[i], NULL, hammer, (void *)(intptr_t)i), "hammer thread started");
+    display_auto(0); display_timers(1);
+    display_start();
+    usleep(1200000);
+    hammer_done = 1;
+    for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+    display_shutdown();
+    check(dark(), "after concurrent texts, music, volume and settings: dark at the end");
+    display_font_free(&tfont);
+}
+
 int main(void)
 {
     struct display_duty d[DISPLAY_STEPS];
@@ -664,6 +706,7 @@ int main(void)
     echo(music, "aw21036", "device/whitebalance", NULL);
     echo(volume, "aw21036", "device/whitebalance", NULL);
     echo(assist, "aw21036", "device/whitebalance", NULL);
+    echo(concurrent, "aw21036", "device/whitebalance", NULL);
     for (int st; wait(&st) > 0; ) fails += WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     char c[100]; snprintf(c, sizeof c, "rm -rf %s", dir); if (system(c)) fails++;
     printf("display_test: %s\n", fails ? "FAILED" : "all ok");
