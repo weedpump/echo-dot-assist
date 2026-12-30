@@ -36,6 +36,11 @@ int  display_12h(int set);             /* "clock_12h": the twelve-hour clock; -1
 int  display_text_show(const char *utf8, int timeout_s, int uppercase);
 int  display_text_valid(const char *utf8); /* what display_text_show takes */
 int  display_uppercase(int set);           /* "display_uppercase", on by default; -1 reads */
+/* Assist replies (assistreply.c's facts: symbols, digits, °C/%): like display_text_show, its own kind so that a new
+ * run, a cancel or an error takes only the reply's text away, never a manual matrix text.  display_assist_clear does
+ * nothing when a manual text has replaced it since. */
+int  display_assist_show(const char *utf8, int timeout_s);
+void display_assist_clear(void);
 
 /* Music on the clock: one source shows at a time (a source's start clears the other's title, so no stale title
  * survives a switch).  TITLE: "Artist - Title", scrolling when longer than the matrix, uppercased when

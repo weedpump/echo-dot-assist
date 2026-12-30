@@ -714,7 +714,7 @@ unit-displayd_release:
 # humidity or battery level, in German and English; anything the reply does not plainly state shows nothing
 unit-assistreply:
 	@mkdir -p build
-	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/assistreply_test.c src/hassmic/assistreply.c src/hassmic/displayd.c -lpthread -o build/assistreply_test && build/assistreply_test
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/assistreply_test.c tests/unit/display_stub.c src/hassmic/assistreply.c src/hassmic/displayd.c -lpthread -o build/assistreply_test && build/assistreply_test
 # the fog glyph (U+1F32B) in devices/cheesecake/LEDSegmentConfig.json, held to assistreply.c's ICON_FOG, and the way
 # an update carries the map: bundle.sh packs it, boot.sh mounts it with display-map.sh over /system/etc
 unit-glyph_map:

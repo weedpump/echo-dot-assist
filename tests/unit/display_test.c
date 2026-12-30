@@ -579,6 +579,50 @@ static void volume(void)
     display_font_free(&tfont);
 }
 
+static void assist(void)
+{
+    char e[80]; const char *fact = "\xe2\x98\x80 12\xc2\xb0" "C";      /* ☀ 12°C */
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    check(!tfont_load(), "assist: the glyph map loads");
+    display_auto(0); display_timers(0);
+    display_start();
+    check(until(settled, 3000) && !dark(), "assist: the face first");
+
+    /* the reply's fact: 45% fits centred, the symbol with its temperature scrolls */
+    check(display_assist_show("45%", 3) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% drawn centred");
+    check(display_assist_show(fact, 3) == 0 && wait_scroll(fact, 0, 2500), "assist: ☀ 12°C scrolls");
+    /* a timeout of its own returns to the face, and clear takes it away at once */
+    check(display_assist_show("45%", 2) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% for 2 s");
+    check(wait_away("45%", 0, 4000), "assist: gone after its 2 s");
+    check(display_assist_show("45%", 30) == 0 && wait_canvas("45%", 0, 0, 2000), "assist: 45% for 30 s");
+    display_assist_clear();
+    check(wait_away("45%", 0, 2500), "assist: clear takes only its own fact away");
+
+    /* a manual text replaced by a reply, or the reply by a manual text: clear touches only the reply's */
+    check(!display_text_show("HI", 30, 0) && wait_canvas("HI", 0, 0, 2000), "manual text shown");
+    check(display_assist_show("45%", 30) == 0 && wait_canvas("45%", 0, 0, 2000), "reply replaces the manual text");
+    display_assist_clear(); check(wait_away("45%", 0, 2500), "cleared: nothing beneath returns");
+    check(!display_text_show("HI", 30, 0) && wait_canvas("HI", 0, 0, 2000), "manual text again");
+    check(display_assist_show("45%", 30) == 0 && wait_canvas("45%", 0, 0, 2000), "reply replaces it");
+    check(!display_text_show("AB", 30, 0) && wait_canvas("AB", 0, 0, 2000), "a manual text replaces the reply");
+    display_assist_clear(); usleep(400000);
+    check(settled() && canvas_is("AB", 0, 0), "assist clear leaves a manual text alone");
+
+    /* timers and clock_show's hold stay above the reply */
+    display_timers(1);
+    pthread_mutex_lock(&core_lock); running = 1; left = 64500; pthread_mutex_unlock(&core_lock);
+    usleep(1000000);
+    check(settled() && !canvas_is("AB", 0, 0), "assist: a running timer is above");
+    pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
+    display_timers(0);
+    check(!display_show("8", 2, e, sizeof e) && wait_canvas("8", 0, 0, 1500), "assist: clock_show's hold is above");
+    check(wait_canvas("AB", 0, 0, 3500), "assist: the text below returns after the hold");
+    /* empty and invalid facts refused */
+    check(display_assist_show("", 2) == -1 && display_assist_show("\xff", 2) == -1, "assist: empty and invalid refused");
+    display_font_free(&tfont);
+}
+
 int main(void)
 {
     struct display_duty d[DISPLAY_STEPS];
@@ -619,6 +663,7 @@ int main(void)
     echo(texts, "aw21036", "device/whitebalance", NULL);
     echo(music, "aw21036", "device/whitebalance", NULL);
     echo(volume, "aw21036", "device/whitebalance", NULL);
+    echo(assist, "aw21036", "device/whitebalance", NULL);
     for (int st; wait(&st) > 0; ) fails += WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     char c[100]; snprintf(c, sizeof c, "rm -rf %s", dir); if (system(c)) fails++;
     printf("display_test: %s\n", fails ? "FAILED" : "all ok");

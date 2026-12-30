@@ -13,6 +13,7 @@
  * ("minus") or Unicode minus becomes "-".  The extraction is a pure function, held to those
  * examples by tests/unit/assistreply_test.c. */
 #include "assistreply.h"
+#include "display.h"
 #include "displayd.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -410,5 +411,8 @@ int assist_reply_render(const char *reply, const char *question, int timeout_sec
 {
     char text[64];
     if (!assist_reply_extract(reply, question, text, sizeof text)) return 0;
+    /* the active display.c where the Echo has the clock display; the retired DisplayD backend on a PC test that
+     * stands it in (displayd_test / assistreply_test) */
+    if (display_present()) return display_assist_show(text, timeout_seconds) == 0 ? 1 : -1;
     return displayd_render(text, timeout_seconds) == 0 ? 1 : -1;
 }

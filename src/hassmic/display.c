@@ -573,7 +573,7 @@ static int started, warned_empty;
 static struct display_font font;
 static int font_tried;
 static int uppercase_state = 1;                    /* "display_uppercase" */
-struct msg { int valid, upper; char text[DISPLAY_TEXT_MAX]; long long start, until; };
+struct msg { int valid, upper, kind; char text[DISPLAY_TEXT_MAX]; long long start, until; };   /* kind: 1 manual, 2 Assist */
 static struct msg msg;
 /* Music (display_music_playing/title): the playing source's line, the pause mark after a stop */
 static int music_src, music_valid;                 /* the source showing, and whether it has a title */
@@ -698,7 +698,7 @@ int display_text_show(const char *text, int timeout_s, int uppercase)
         if (display_upper(up, sizeof up, text) < 0 || display_line_build(&font, up, 0, &line)) return -1;
         pthread_mutex_lock(&lock);
         memset(&msg, 0, sizeof msg);
-        if (up[0]) { msg.valid = 1; snprintf(msg.text, sizeof msg.text, "%s", up); msg.start = mono_ms(); msg.until = timeout_s ? msg.start + timeout_s * 1000LL : 0; }
+        if (up[0]) { msg.valid = 1; msg.kind = 1; snprintf(msg.text, sizeof msg.text, "%s", up); msg.start = mono_ms(); msg.until = timeout_s ? msg.start + timeout_s * 1000LL : 0; }
         poke();
         pthread_mutex_unlock(&lock);
         return 0;
@@ -706,7 +706,7 @@ int display_text_show(const char *text, int timeout_s, int uppercase)
     if (display_line_build(&font, text, 0, &line)) return -1;
     pthread_mutex_lock(&lock);
     memset(&msg, 0, sizeof msg);
-    if (text[0]) { msg.valid = 1; msg.upper = 0; snprintf(msg.text, sizeof msg.text, "%s", text); msg.start = mono_ms(); msg.until = timeout_s ? msg.start + timeout_s * 1000LL : 0; }
+    if (text[0]) { msg.valid = 1; msg.kind = 1; msg.upper = 0; snprintf(msg.text, sizeof msg.text, "%s", text); msg.start = mono_ms(); msg.until = timeout_s ? msg.start + timeout_s * 1000LL : 0; }
     poke();
     pthread_mutex_unlock(&lock);
     return 0;
@@ -731,6 +731,29 @@ int display_show(const char *text, int hold_s, char *err, size_t cap)
     pthread_mutex_unlock(&lock);
     LOGT_PRIVATE(LOG_LIGHTS, "clock display: shown \"%s\", hold %d s", text, hold_s);
     return 0;
+}
+
+int display_assist_show(const char *text, int timeout_s)
+{
+    struct display_line line;
+    if (!text || !text[0] || timeout_s < 0 || timeout_s > 300 || !display_utf8_valid(text, NULL)) return -1;
+    font_ensure();
+    if (display_line_build(&font, text, 0, &line)) return -1;
+    pthread_mutex_lock(&lock);
+    memset(&msg, 0, sizeof msg);
+    msg.valid = 1; msg.kind = 2;
+    snprintf(msg.text, sizeof msg.text, "%s", text);
+    msg.start = mono_ms(); msg.until = timeout_s ? msg.start + timeout_s * 1000LL : 0;
+    poke();
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+
+void display_assist_clear(void)
+{
+    pthread_mutex_lock(&lock);
+    if (msg.valid && msg.kind == 2) { memset(&msg, 0, sizeof msg); poke(); }
+    pthread_mutex_unlock(&lock);
 }
 
 void display_music_playing(int source, int on)

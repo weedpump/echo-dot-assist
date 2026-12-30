@@ -2309,6 +2309,7 @@ static void end_audio(void) { PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a)
 static void cancel(void)
 {
     left_until = 0;
+    display_assist_clear();                                    /* an interrupted reply's fact goes at once */
     send_va(VA_REQUEST, NULL);                                 /* start = false: abort */
     cancelled = 1;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
@@ -2399,7 +2400,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) { cancelled = 0; left_until = 0; }
-    if (type == EV_RUN_START) { error_ended = tts_streamed = 0; stt_said[0] = 0; }   /* a new run asks its own question */
+    if (type == EV_RUN_START) { error_ended = tts_streamed = 0; stt_said[0] = 0; display_assist_clear(); }   /* a new run asks its own question */
     else if (type == EV_RUN_END && run_seen && runs_left) {       /* the run left (or not: tick) */
         runs_left--; run_seen = 0; cancelled = 2; left_until = now_ms() + LEFT_WAIT_MS; return;
     }
@@ -2461,6 +2462,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         tts_expected = 0; wake_result("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
         stt_said[0] = 0;                                        /* the run failed: its question is not the next one's */
+        display_assist_clear();                                 /* a failed request's fact goes, as nothing was answered */
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
          * Another satellite took the wake word (HA checks before WAKE_WORD_END): no failure, this reply goes on */
