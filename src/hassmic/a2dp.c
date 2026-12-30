@@ -44,7 +44,7 @@
 #include "ble.h"
 #include "btout.h"
 #include "call.h"
-#include "displayd.h"
+#include "display.h"
 #include "core.h"
 #include "duck.h"
 #include "hci.h"
@@ -778,7 +778,7 @@ static void set_streaming(int on)
     if (atomic_exchange(&streaming, on) == on) return;
     LOGT(LOG_MUSIC, "a2dp: %s\n", on ? "streaming" : "stream stopped");
     core_music(music_src, on);
-    if (!on) displayd_render("⏸", 2);
+    if (display_present()) display_music_playing(DISPLAY_MUSIC_A2DP, on);
     if (on && av.l && av.l->avctp) avrcp_metadata_start(av.l);
 }
 
@@ -1152,11 +1152,11 @@ static void avrcp_metadata_response(struct link *l, unsigned label, unsigned cod
             size_t cap = id == 1 ? sizeof title : sizeof artist, copy = len < cap - 1 ? len : cap - 1;
             while (copy < len && copy && (par[i + copy] & 0xc0) == 0x80) copy--;
             memcpy(out, par + i, copy); out[copy] = 0;
-            if (!displayd_text_valid(out, NULL)) out[0] = 0;
+            if (!display_text_valid(out)) out[0] = 0;
         }
         i += len;
     }
-    if (l == av.l && atomic_load(&streaming) && !atomic_load(&yielded)) displayd_media_title(artist, title);
+    if (l == av.l && atomic_load(&streaming) && !atomic_load(&yielded)) display_music_title(DISPLAY_MUSIC_A2DP, artist, title);
 }
 
 static void vendor_reply(struct link *l, unsigned label, unsigned code, unsigned pdu, const unsigned char *par, size_t n)

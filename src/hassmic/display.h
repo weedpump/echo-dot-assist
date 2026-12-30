@@ -37,6 +37,15 @@ int  display_text_show(const char *utf8, int timeout_s, int uppercase);
 int  display_text_valid(const char *utf8); /* what display_text_show takes */
 int  display_uppercase(int set);           /* "display_uppercase", on by default; -1 reads */
 
+/* Music on the clock: one source shows at a time (a source's start clears the other's title, so no stale title
+ * survives a switch).  TITLE: "Artist - Title", scrolling when longer than the matrix, uppercased when
+ * "display_uppercase" is on; an empty title clears the source's (0, -1 refused: too long or not UTF-8, and the old
+ * title cleared).  On = 0 while it was playing: the pause mark for two seconds, then the face (or what is below). */
+#define DISPLAY_MUSIC_SENDSPIN 1
+#define DISPLAY_MUSIC_A2DP 2
+void display_music_playing(int source, int on);
+int  display_music_title(int source, const char *artist, const char *title);
+
 /* Parts of display.c for the unit test.  Stock's brightness table (led_display_config.json): per step what a lit dot's
  * frame value, the brightness file and the global file get, for a driver (its driver_name) and the cap colour (idme
  * alsparams capcolor; -1 or one it does not know: the lowest of each step).  0, or -1 */

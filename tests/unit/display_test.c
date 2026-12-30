@@ -135,21 +135,26 @@ static int tfont_load(void)
     static char js[1 << 18]; size_t n = fread(js, 1, sizeof js - 1, f); fclose(f); js[n] = 0;
     return display_font_load(&tfont, js, n);
 }
-static int canvas_is(const char *text, int upper, int shift)
+static int canvas_is_line(const struct display_line *l, int shift)
 {
-    struct display_line l; unsigned char c[5][21]; memset(c, 0, sizeof c);
-    if (display_line_build(&tfont, text, upper, &l)) return 0;
-    display_line_draw(&l, shift, c);
+    unsigned char c[5][21]; memset(c, 0, sizeof c);
+    display_line_draw(l, shift, c);
     for (int r = 0; r < 5; r++) for (int x = 0; x < 21; x++) if (dot(r, x) != c[r][x]) return 0;
     return 1;
+}
+static int canvas_is(const char *text, int upper, int shift)
+{
+    struct display_line l;
+    if (display_line_build(&tfont, text, upper, &l)) return 0;
+    return canvas_is_line(&l, shift);
 }
 static int canvas_some_shift(const char *text, int upper)
 {
     struct display_line l;
     if (display_line_build(&tfont, text, upper, &l)) return 0;
     int cycle = l.width + DISPLAY_SCROLL_GAP;
-    if (!display_line_scrolls(&l)) return canvas_is(text, upper, 0);
-    for (int sh = 0; sh < cycle; sh++) if (canvas_is(text, upper, sh)) return 1;
+    if (!display_line_scrolls(&l)) return canvas_is_line(&l, 0);
+    for (int sh = 0; sh < cycle; sh++) if (canvas_is_line(&l, sh)) return 1;
     return 0;
 }
 static int settled(void) { for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) if (dot(r, c) < 0) return 0; return 1; }
@@ -432,6 +437,91 @@ static void texts(void)
     display_font_free(&tfont);
 }
 
+static void music(void)
+{
+    char e[80]; const char *pause = "\xe2\x8f\xb8";
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    check(!tfont_load(), "music: the glyph map loads");
+    display_auto(0); display_timers(0);
+    display_start();
+    check(until(settled, 3000) && !dark(), "music: the face first");
+
+    /* a short title fits and is centred; generated text is in capitals while the setting is on */
+    display_uppercase(1);
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2500),
+          "Sendspin: Artist - Title in capitals, centred");
+    display_uppercase(0);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("a - c", 0, 0, 2500),
+          "uppercase off: as the player wrote it");
+    display_uppercase(1);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "solo") == 0 && wait_canvas("SOLO", 0, 0, 2500), "no artist: the title alone");
+
+    /* a long title scrolls, changing columns over time */
+    const char *long_t = "THE LONG ARTIST - A TITLE THAT WILL NOT FIT THE MATRIX";
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "the long artist", "a title that will not fit the matrix") == 0
+          && wait_scroll(long_t, 0, 2500), "a long title scrolls");
+    unsigned char first[5][21];
+    for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) first[r][c] = (unsigned char)(dot(r, c) != 0);
+    usleep(450000);
+    check(wait_scroll(long_t, 0, 2000), "still scrolling after 450 ms");
+    int moved = 0; for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) if ((first[r][c] != 0) != (dot(r, c) != 0)) moved = 1;
+    check(moved, "the title moved");
+
+    /* an empty title, a title too long and one not UTF-8 all clear the source's title, never stale */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "") == 0 && wait_away(long_t, 0, 2500), "an empty title clears it");
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "title back");
+    { char big[300]; memset(big, 'a', 260); big[260] = 0;
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", big) == -1 && wait_away("A - C", 0, 2500), "over 255 bytes refused, the old title gone"); }
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "title back again");
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "\xff\xfe") == -1 && wait_away("A - C", 0, 2500), "not UTF-8 refused, the old title gone");
+
+    /* a source switch clears the other's title at once: no stale title */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "o", "x") == 0 && wait_canvas("O - X", 0, 0, 2000), "Sendspin playing");
+    display_music_playing(DISPLAY_MUSIC_A2DP, 1);
+    check(wait_away("O - X", 0, 2500), "A2DP starts: Sendspin's title gone at once");
+    check(display_music_title(DISPLAY_MUSIC_A2DP, "p", "x") == 0 && wait_canvas("P - X", 0, 0, 2000), "A2DP's title shows");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    check(wait_away("P - X", 0, 2500), "Sendspin starts: A2DP's title gone at once");
+    display_music_title(DISPLAY_MUSIC_SENDSPIN, "n", "x");
+    check(wait_canvas("N - X", 0, 0, 2000), "Sendspin's new title shows");
+    /* the old source reporting a stop does not touch the active one */
+    display_music_playing(DISPLAY_MUSIC_A2DP, 0);
+    usleep(300000);
+    check(settled() && canvas_is("N - X", 0, 0), "the other source's stop leaves the playing title alone");
+
+    /* pause/stop: the pause mark for two seconds, then the face */
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
+    check(wait_canvas(pause, 0, 0, 2500), "stopped: the pause mark");
+    check(wait_away(pause, 0, 3800), "after two seconds the face is back");
+    /* pause interrupted by play at once */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "title shown");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
+    check(wait_canvas(pause, 0, 0, 2500), "pause mark");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    wait_canvas("A - C", 0, 0, 2500);      /* playing again keeps the line it had (no title sent: empty) */
+    check(wait_away(pause, 0, 1500), "played again within the two seconds: the pause mark gone");
+    display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c");
+
+    /* timers over music, clock_show's hold over music; both give the title back */
+    display_timers(1);
+    pthread_mutex_lock(&core_lock); running = 1; left = 64500; pthread_mutex_unlock(&core_lock);
+    { int gone = 0; for (int i = 0; i < 80 && !gone; i++) { usleep(20000); gone = settled() && !canvas_is("A - C", 0, 0); } check(gone, "a running timer over the title"); }
+    pthread_mutex_lock(&core_lock); left = 3600000; pthread_mutex_unlock(&core_lock);
+    check(wait_canvas("A - C", 0, 0, 2500), "an hour left: the title again (the dot stays)");
+    pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
+    display_timers(0);
+    check(!display_show("8", 2, e, sizeof e) && wait_canvas("8", 0, 0, 1500), "clock_show's hold over the title");
+    check(wait_canvas("A - C", 0, 0, 3500), "after the hold: the title returns");
+
+    /* display off hides the title; on shows it still valid */
+    display_on(0); check(until(dark, 1500), "off: dark");
+    display_on(1); check(wait_canvas("A - C", 0, 0, 2500), "on again: the title");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
+    display_font_free(&tfont);
+}
+
 int main(void)
 {
     struct display_duty d[DISPLAY_STEPS];
@@ -470,6 +560,7 @@ int main(void)
     echo(notable, "aw21036", "device/whitebalance", "led_display_config.json");
     echo(clockface, "aw21036", "device/whitebalance", NULL);
     echo(texts, "aw21036", "device/whitebalance", NULL);
+    echo(music, "aw21036", "device/whitebalance", NULL);
     for (int st; wait(&st) > 0; ) fails += WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     char c[100]; snprintf(c, sizeof c, "rm -rf %s", dir); if (system(c)) fails++;
     printf("display_test: %s\n", fails ? "FAILED" : "all ok");

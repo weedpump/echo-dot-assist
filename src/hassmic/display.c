@@ -575,6 +575,12 @@ static int font_tried;
 static int uppercase_state = 1;                    /* "display_uppercase" */
 struct msg { int valid, upper; char text[DISPLAY_TEXT_MAX]; long long start, until; };
 static struct msg msg;
+/* Music (display_music_playing/title): the playing source's line, the pause mark after a stop */
+static int music_src, music_valid;                 /* the source showing, and whether it has a title */
+static char music_text[DISPLAY_TEXT_MAX];
+static long long music_start;
+static int pause_valid;
+static long long pause_until;
 static long long compose_wake;                     /* when the shown layer next changes, besides the second's tick (lock held) */
 
 static void font_ensure(void)
@@ -725,6 +731,62 @@ int display_show(const char *text, int hold_s, char *err, size_t cap)
     return 0;
 }
 
+void display_music_playing(int source, int on)
+{
+    if (source != DISPLAY_MUSIC_SENDSPIN && source != DISPLAY_MUSIC_A2DP) return;
+    long long nowm = mono_ms();
+    pthread_mutex_lock(&lock);
+    if (on) {
+        pause_valid = 0;
+        if (music_src != source) { music_src = source; music_valid = 0; music_text[0] = 0; music_start = nowm; }
+    } else if (music_src == source) {
+        music_src = 0; music_valid = 0; music_text[0] = 0;
+        pause_valid = 1; pause_until = nowm + 2000;
+    }
+    poke();
+    pthread_mutex_unlock(&lock);
+}
+
+int display_music_title(int source, const char *artist, const char *title)
+{
+    if (source != DISPLAY_MUSIC_SENDSPIN && source != DISPLAY_MUSIC_A2DP) return -1;
+    char text[DISPLAY_TEXT_MAX], up[DISPLAY_TEXT_MAX];
+    const char *show = text;
+    int clear = 1, n = -1;
+    if (title && *title) {
+        clear = 0;
+        n = artist && *artist ? snprintf(text, sizeof text, "%s - %s", artist, title) : snprintf(text, sizeof text, "%s", title);
+        if (n < 0 || n >= (int)sizeof text || !display_utf8_valid(text, NULL)) n = -1;
+        else {
+            if (display_uppercase(-1)) { if (display_upper(up, sizeof up, text) > 0) show = up; else n = -1; }
+            if (n >= 0) {
+                struct display_line line;
+                font_ensure();
+                if (display_line_build(&font, show, 0, &line)) n = -1;
+            }
+        }
+    }
+    long long nowm = mono_ms();
+    pthread_mutex_lock(&lock);
+    if (clear) {                                         /* no title (or refused): the source's old one clears */
+        if (music_src == source) { music_valid = 0; music_text[0] = 0; }
+        poke();
+        pthread_mutex_unlock(&lock);
+        return n < 0 && title && *title ? -1 : 0;
+    }
+    if (n < 0) {
+        if (music_src == source) { music_valid = 0; music_text[0] = 0; }
+        poke();
+        pthread_mutex_unlock(&lock);
+        return -1;
+    }
+    music_src = source; music_valid = 1; snprintf(music_text, sizeof music_text, "%s", show);
+    music_start = nowm; pause_valid = 0;
+    poke();
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+
 /* The room's level for the sensor's lux (NAN: the sensor gives none, the setting's own stands): stock's own curve, out of
  * displayd (BrightnessManager::adjustBrightnessLocked), the lux from the same HAL's sums: step = ln(lux / 5) / (0.053 -
  * 0.0002 x its slider), cut to 0..132, the slider 50 until somebody moves it.  53 at 100 lux, 72 at 300, all of it from
@@ -782,8 +844,27 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
             canvas_dots(dots);
             if (msg.until && (!compose_wake || msg.until < compose_wake)) compose_wake = msg.until;
         } else msg.valid = 0;
+    } else if (music_valid) {
+        struct display_line line;
+        memset(canvas, 0, sizeof canvas);
+        if (display_line_build(&font, music_text, 0, &line) == 0) {
+            if (display_line_scrolls(&line)) {
+                long long k = (nowm - music_start) / DISPLAY_SCROLL_MS;
+                display_line_draw(&line, (int)k, canvas);
+                kind = 1;
+                compose_wake = music_start + (k + 1) * DISPLAY_SCROLL_MS;
+            } else display_line_draw(&line, 0, canvas);
+            canvas_dots(dots);
+        } else music_valid = 0;
+    } else if (pause_valid && nowm < pause_until) {
+        struct display_line line;
+        memset(canvas, 0, sizeof canvas);
+        if (display_line_build(&font, "\xe2\x8f\xb8", 0, &line) == 0) display_line_draw(&line, 0, canvas);
+        canvas_dots(dots);
+        compose_wake = pause_until;
     } else {
         msg.valid = 0;
+        if (pause_valid) pause_valid = 0;                    /* the pause mark's two seconds are over */
         held_n = 0;                                          /* the hold is over */
         if (mode_state == DISPLAY_TEMPERATURE && !kept_n
             && !warned_empty) { warned_empty = 1; fprintf(stderr, "clock display: the temperature face has nothing yet, the time stays\n"); }

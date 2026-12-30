@@ -49,7 +49,7 @@
 #include "board.h"
 #include "btout.h"
 #include "core.h"
-#include "displayd.h"
+#include "display.h"
 #include "duck.h"
 #include "hash.h"
 #include "settings.h"
@@ -1067,8 +1067,10 @@ static void meta_apply(struct session *s, const char *j, long long t_recv)     /
     } else if (js_field(sec, "progress", prog, sizeof prog) || s->spec) s->m_known = 0;   /* null (1.0: left out): no position any more */
     else if (!changed) return;
     music_progress(s, s->group_playing ? 1 : s->m_known ? 2 : 0);
-    if (board.displayd && s->group_playing && s->m_title[0] &&
-        (strcmp(old_title, s->m_title) || strcmp(old_artist, s->m_artist))) displayd_media_title(s->m_artist, s->m_title);
+    if (display_present() && s->group_playing && (strcmp(old_title, s->m_title) || strcmp(old_artist, s->m_artist))) {
+        if (s->m_title[0]) display_music_title(DISPLAY_MUSIC_SENDSPIN, s->m_artist, s->m_title);
+        else display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "");     /* metadata cleared: never a stale title */
+    }
 }
 
 /* 1.0: metadata whose timestamp is ahead is the next track's (sent up to 20 s early): held until then and applied by
@@ -1154,7 +1156,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
                      "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s%s],"
                      "\"player@v1_support\":{\"supported_formats\":[%s],\"buffer_capacity\":%u%s},%s"
                      "\"supported_pair_methods\":%s,\"unpaired_access\":{\"enabled\":%s}}}",
-                  core_name, board.product, (scr || board.displayd) ? ",\"metadata@v1\"" : "", scr ? ",\"artwork@v1\"" : "",
+                  core_name, board.product, (scr || display_present()) ? ",\"metadata@v1\"" : "", scr ? ",\"artwork@v1\"" : "",
                   formats_json(), BUFFER_CAPACITY,
                   s->spec ? "" : ",\"supported_commands\":[\"volume\",\"mute\"]",
                   scr && !s->spec ? "\"artwork@v1_support\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"media_width\":400,\"media_height\":400}]}," : "",
@@ -1200,7 +1202,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
                 if (s->controller_active && !ctl) screen_music_controller(0, 0, "", NULL, -1);
                 if (s->art_role && !art) art_gone(s);
             }
-            if ((scr || board.displayd) && s->meta_role && !meta) meta_gone(s);
+            if ((scr || display_present()) && s->meta_role && !meta) meta_gone(s);
             s->controller_active = ctl; s->meta_role = meta; s->art_role = art;
         }
         /* and again after each re-handshake: 1.0 keeps the role through pairing, the new key is what changed */
@@ -1265,7 +1267,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
                 screen_music_controller((int)vol, (int)mu, list, rep[0] ? rep : NULL, sh < 0 ? -1 : sh != 0);
             }
         }
-        if ((screen_present() || board.displayd) && s->admitted) on_metadata(s, j, t_recv);
+        if ((screen_present() || display_present()) && s->admitted) on_metadata(s, j, t_recv);
     } else if (!strcmp(type, "stream/start")) {
         if (!s->player_active || !js_section(j, "player", sec, sizeof sec)) return;
         static char hdr64[1024]; static uint8_t hdr[768]; long hl = 0;
@@ -1286,23 +1288,28 @@ static void on_json(struct session *s, char *j, long long t_recv)
         if (s->spec && s->admitted && screen_present() && (all || strstr(sec, "artwork"))) art_gone(s);   /* 1.0: its images with it (9.1.1 ends every track) */
     } else if (!strcmp(type, "group/update")) {
         if (js_str(j, "playback_state", str, sizeof str)) {
-            int playing = !strcmp(str, "playing"), render = 0, show_pause = 0;
+            int have_title = 0;
             char title[sizeof s->m_title], artist[sizeof s->m_artist];
             LOGT(LOG_MUSIC, "sendspin: group %s\n", str);
+            int disp = display_present();
             pthread_mutex_lock(&s->meta_lock);
+            int playing = !strcmp(str, "playing");
             int was_playing = s->group_playing, started = playing && !was_playing;
             s->group_playing = playing;
-            if ((screen_present() || board.displayd) && s->admitted) {
-                music_progress(s, playing ? 1 : !strcmp(str, "paused") ? 2 : 0);
-                show_pause = board.displayd && was_playing &&
-                    (!strcmp(str, "paused") || !strcmp(str, "stopped"));
-                if (board.displayd && started && s->m_title[0]) {
-                    snprintf(title, sizeof title, "%s", s->m_title); snprintf(artist, sizeof artist, "%s", s->m_artist); render = 1;
-                }
+            if ((screen_present() || disp) && s->admitted) music_progress(s, playing ? 1 : !strcmp(str, "paused") ? 2 : 0);
+            if (disp && started) {
+                snprintf(title, sizeof title, "%s", s->m_title); snprintf(artist, sizeof artist, "%s", s->m_artist);
+                have_title = s->m_title[0] != 0;
             }
             pthread_mutex_unlock(&s->meta_lock);
-            if (show_pause) displayd_render("⏸", 2);
-            if (render) displayd_media_title(artist, title);
+            if (disp) {
+                if (started) {
+                    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+                    if (have_title) display_music_title(DISPLAY_MUSIC_SENDSPIN, artist, title);
+                } else if (was_playing && !playing) {
+                    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);     /* paused or stopped: the pause mark */
+                }
+            }
         }
     }
 }
