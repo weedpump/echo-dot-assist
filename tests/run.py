@@ -117,6 +117,8 @@ TESTS = [
     ("screen-9", [PY, "tests/fake_screen.py", "--legacy"]),
     ("screen-words", [PY, "tests/fake_screen_words.py"]),
     ("displayd", [PY, "tests/fake_web_displayd.py"]),
+    ("display", [PY, "tests/fake_ha_display.py"]),
+    ("display-music", [PY, "tests/fake_ha_display_music.py"]),
     ("ma-api", [PY, "tests/fake_ma_api.py"]),
     ("otatool", ["sh", "tests/otatool_test.sh"]),
     ("overlay", [PY, "tests/overlay_test.py"]),
@@ -144,7 +146,7 @@ DURATIONS = {
     "sendspin-9": 15, "timer-sound": 13, "radio": 25, "talk-duplex": 78, "plugins-button": 12, "volumes": 15,
     "plugins-listen": 11, "arb-join": 10, "clock-step": 9, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6, "ble-adv": 10,
     "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 28, "remote-followup": 2,
-    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24, "web-conns": 25, "clock": 22, "clock-migrate": 6, "offline-ring": 17
+    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "wake-clips": 24, "web-conns": 25, "clock": 22, "clock-migrate": 6, "display": 36, "display-music": 8, "offline-ring": 17
 }
 DEFAULT_SECS = 60
 

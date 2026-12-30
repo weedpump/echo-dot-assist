@@ -18,8 +18,8 @@ gamer-firebreak makes the rooted system image on your computer from Amazon's sto
 - **Clock display**: 107 dots behind the front fabric, on three LED driver chips. Amazon builds this Echo with one of
   three kinds of them (TI LP5036, ISSI IS31FL3246 or Awinic AW21036); the port finds which, as stock does. It has
   only been tried on the AW21036 ([more](#reference-the-clock-display)). Hassmic draws the display itself
-  ([`display.c`](../../src/hassmic/display.c)); what this fork's earlier DisplayD backend added beyond that is listed
-  under "Reference: the fork's display features" and is not active in this build.
+  ([`display.c`](../../src/hassmic/display.c)); this fork's additions (music titles, scrolling text, volume, Assist
+  replies) run on it too ([Matrix display](../../docs/wiki/Matrix-display.md)).
 - **USB**: no connector. It comes out on the 3×3 matrix of gold test pads in a recess behind the base's rubber foot,
   and one of the nine carries 12 V: wired up in [the first step](#1-open-the-dot-and-wire-usb) below.
 
@@ -384,17 +384,24 @@ new keys are not set yet.
 
 ## Reference: the fork's display features
 
-Before adopting upstream's `display.c`, this fork drove Amazon's `displayd` over AIPC (`displayd.c`,
-`displayd_native.cpp`): the clock, timers and brightness above, and in addition music titles (Sendspin and Bluetooth
-AVRCP, with the pause symbol), scrolling text from the settings page and Home Assistant (`matrix_display_text`,
-`/api/display/text`), an uppercase option for generated text, the volume level while it changes, and Assist replies
-parsed for temperature, weather icon (fog included), high/low and percentages (`assistreply.c`). The old entity names
-were `matrix_display`, `matrix_display_adaptive_brightness`, `matrix_display_24_hour_clock`, `matrix_display_uppercase`,
-`matrix_display_assist_replies`, `matrix_display_brightness`, `matrix_display_text` and `display_text_timeout`; their
-settings stay in `state/config`, and the code stays in the tree (`tests/fake_web_displayd.py`, `make unit-displayd`,
-`make unit-assistreply`, `make unit-glyph_map` still exercise it on the PC). They are not active while `display.c` drives
-the matrix and come back when they are ported onto it; `clock_show` covers temperatures, weather icons and short text
-meanwhile. The research notes are in [`docs/re-displayd-cheesecake.md`](../../docs/re-displayd-cheesecake.md).
+The matrix is Hassmic's own (`display.c` + `displaytext.c`): free text in stock's glyph map
+(`LEDSegmentConfig.json`, with the fork's fog and ↑ ↓ glyphs), centred when it fits and scrolling otherwise; music
+titles from Music Assistant / Sendspin and Bluetooth AVRCP in capitals with the **Uppercase display text** switch
+(one source at a time, pause mark for two seconds); the volume level for three seconds; Assist replies parsed by
+`assistreply.c` (German and English: temperature with weather symbol, high and low, humidity or battery level, fog
+included, decimal comma as point) with **Show Assist replies**; and text from the **Matrix text** card, Home
+Assistant's text entity or the `matrix_display_text` action, for **Display text timeout** seconds. Timers and
+`clock_show`'s hold stay above all of them. See [Matrix display](../../docs/wiki/Matrix-display.md).
+
+An Echo that ran this fork's earlier DisplayD build carries its `display_on`, `display_brightness`,
+`display_adaptive_brightness` and `display_clock_24h` over to `clock_display`, `clock_brightness`,
+`clock_auto_brightness` and `clock_12h` once, when the new keys are not set yet; `display_uppercase`,
+`display_assist_replies` and `display_text_timeout` keep their values and appear again as before. The old
+`matrix_display`, `matrix_display_adaptive_brightness`, `matrix_display_brightness` and `matrix_display_24_hour_clock`
+entities are replaced by the clock's entities of the same meaning (renamed in Home Assistant; automations on them need
+the `clock_*` names). The retired DisplayD backend (`displayd.c`, `displayd_native.cpp`) stays in the tree for the host
+tests only and is never started on the Echo; the research notes are in
+[`docs/re-displayd-cheesecake.md`](../../docs/re-displayd-cheesecake.md).
 
 [firebreak-guide]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/cheesecake.md
 [releases]: https://github.com/weedpump/echo-dot-assist/releases

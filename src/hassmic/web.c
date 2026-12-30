@@ -100,6 +100,7 @@
 #include <ctype.h>
 #include "mass.h"
 #include "screen.h"
+#include "display.h"
 #include "displayd.h"
 #include "json.h"
 #include <errno.h>
@@ -2452,7 +2453,7 @@ static void display_text_api(int fd, struct req *r)
 {
     char text[MAX_BODY + 1] = "", out[96]; struct json j = {0}; int timeout, token; size_t bytes;
     if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
-    if (strcmp(r->method, "POST") || !displayd_present()) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
+    if (strcmp(r->method, "POST") || !(display_present() || displayd_present())) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
     if (json_parse(&j, r->body ? r->body : "", r->blen) || json_type(&j, 0) != J_OBJ ||
         (token = json_get(&j, 0, "text")) < 0 || json_type(&j, token) != J_STR || json_has_nul(&j, token) ||
         !json_str(&j, token, text, sizeof text) || !displayd_text_valid(text, &bytes)) {
@@ -2462,7 +2463,8 @@ static void display_text_api(int fd, struct req *r)
     timeout = settings_get(settings_find("display_text_timeout"));
     pthread_mutex_unlock(&core_lock);
     json_free(&j);
-    if (displayd_render(text, timeout)) { respond_sjson(fd, r, 503, "{\"error\":\"DisplayD did not queue the text\"}"); return; }
+    int rc = display_present() ? display_text_show(text, timeout, 0) : displayd_render(text, timeout);
+    if (rc) { respond_sjson(fd, r, 503, "{\"error\":\"the display did not take the text\"}"); return; }
     snprintf(out, sizeof out, "{\"queued\":true,\"timeout\":%d}", timeout);
     respond_sjson(fd, r, 200, out);
 }

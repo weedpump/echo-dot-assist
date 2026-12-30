@@ -8436,10 +8436,25 @@ including PR #322 a5664046).  See `devices/cheesecake/README.md`.
 - [x] **Overlay test with a fork's release key** (pre-existing failure): `tests/overlay_test.py` reads RELEASE_PUB as
       `device.sh release_load` does (`keys/release.conf`, `secrets/fork.conf` over it); the pack assertions use that key
       and `overlay.release_pub()` is checked against it, with `keys/release.pub` when no fork config overrides it.
-- [ ] **Port pending (Phase 3):** music titles (Sendspin/AVRCP) and the pause mark, scrolling text (`matrix_display_text`,
-      `/api/display/text`), uppercase, the volume level, Assist reply parsing (temperature, icon, high/low, percent) onto
-      `display.c`'s canvas/font (stock's `LEDSegmentConfig.json` glyphs), and their HA entities/actions again.
-- [ ] **On an 8349 Echo:** `display.c` (upstream ran it on 8888 units) and the migrated settings, not yet run here.
+- [x] **The fork's display features ported onto display.c (2026-12-31, Phase 3):** `displaytext.c` loads stock's
+      glyph map (`LEDSegmentConfig.json` with the fork's fog and arrows; built-in digits as fallback), validates UTF-8,
+      uppercases generated text (displayd_upper's rules), lays lines out (centred when they fit 21 columns, else a
+      left marquee at 120 ms a column). `display.c`'s layers in precedence: ringing timer / countdown <1 h, clock_show's
+      hold, volume (3 s), free text (manual or Assist, its timeout or by width), music title/pause mark (2 s), the
+      temperature face's kept text, the clock face; each expiry/clear returns to the one below; the thread wakes at a
+      layer's deadline or the marquee's next column, never later than the next second.  Music: one source at a time,
+      a source's start clears the other's title, empty/too long/non-UTF-8 clears it, pause on stop; Sendspin and A2DP
+      call `display_music_playing`/`display_music_title`.  Volume: `display_volume`, main.c's volume sites as before.
+      Assist: `assistreply.c` unchanged extract, `display_assist_show/clear` on display.c (EV_RUN_START, EV_ERROR,
+      cancel() clear only a reply's fact; manual text untouched).  HA/web: clock_* kept, `matrix_display_uppercase`,
+      `matrix_display_assist_replies`, `matrix_display_text`, `display_text_timeout` and the action restored with the
+      old ids, the migrated ones not duplicated; `/api/display/text` and `matrix_display_text` use display.c.
+      Tests: `make unit-displaytext`, `display_test.c` (texts, music, volume, assist children), `fake_ha_display.py`
+      (HA/web/settings/volume/Assist through the LED files), `fake_ha_display_music.py` (Sendspin metadata over
+      aiosendspin); existing `displayd_test`, `assistreply_test`, `fake_web_displayd.py` kept (the retired DisplayD
+      backend stays in the tree for them, never active on the Echo).
+- [ ] **On an 8349 Echo:** `displaytext.c`/`display.c`'s new layers, the migrated settings and music over real
+      Bluetooth (AVRCP); the ported display and its layers ran on the PC only so far.
 
 **Merge conflicts (25 files), resolved semantically:**  `CHANGELOG.md` (both sides' entries, newest first, plus the
 entry of this change); `Makefile` (source and test lists as the union: `$(CLOCK_DISPLAY)`, `media_ca.c`, `bleadv.c`,

@@ -29,7 +29,7 @@ Unfamiliar word? [Words used here](Words-used-here.md). Quick answers: [FAQ](FAQ
 | [Music and volume](Music-and-volume.md) | Music Assistant, phones over Bluetooth, volumes, the equalizer |
 | [Drop In](Drop-In.md) and [Phone calls](Phone-calls.md) | calls between Echos, and your phone's calls on the Echo |
 | [Echo Show](Echo-Show.md) | the screen, music on it, Kiosk Satellite |
-| [Matrix display](Matrix-display.md) | the Echo Dot 5 with clock: the earlier DisplayD-based matrix features, kept for the port onto the daemon's own clock driver ([Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)) |
+| [Matrix display](Matrix-display.md) | the Echo Dot 5 with clock: clock, timer, music titles, text, volume and Assist replies ([Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display) has the clock's settings) |
 | [In Home Assistant](In-Home-Assistant.md) and [Sensors](Sensors.md) | every entity the Echo gives Home Assistant |
 | [Thread and Zigbee](Thread-and-Zigbee.md) | the Echo 4's radio |
 | [Plugins](Plugins.md) | programs by others, in a sandbox |

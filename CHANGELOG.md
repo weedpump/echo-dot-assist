@@ -2,6 +2,24 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-31 — Echo Dot 5 with clock: music titles, volume, text and Assist replies again
+
+- **The matrix display's features are back on Hassmic's own clock driver:** music titles scroll (`Artist - Title` from
+  Music Assistant and from a phone over Bluetooth, with the pause mark for two seconds), a volume change shows the
+  level for three seconds and then what showed before returns, and Assist replies show their facts (temperature with
+  its weather symbol, the day's high and low, humidity or battery level; fog included, decimal comma shown as a point).
+  Timers and the `clock_show` action stay above all of them.
+- **Text, uppercase and Assist switches are back:** the **Matrix text** card and Home Assistant's **Matrix text** text
+  entity and action (`matrix_display_text`), the **Uppercase display text** switch for music titles, **Show Assist
+  replies**, and **Display text timeout** (0 lets the display judge the time from the text's width). The text font is
+  the Echo's own glyph map, now drawn by Hassmic itself: letters, umlauts, symbols, weather icons, arrows and units.
+- **No duplicate entities:** the clock's own settings stay **Clock display**, **Clock brightness**, **Clock auto
+  brightness**, **Clock face**, **Timers on the clock**, **12-hour clock** and the `clock_show` action; the earlier
+  `matrix_display`, `matrix_display_adaptive_brightness`, `matrix_display_brightness` and
+  `matrix_display_24_hour_clock` entities remain replaced by those, so automations on them need the `clock_*` names.
+- A cancelled Assist request, a failed one or a new request takes a reply's fact away at once; a manual text is never
+  taken away by that. Fire OS 8349, the updates, rollback and signing are unchanged.
+
 ## 2026-12-30 — Echo Dot 5 with clock: its own clock display, and the merged port on Fire OS 8349
 
 - **The clock display now runs on Hassmic's own driver** (`display.c`, the port upstream uses): the time, running

@@ -970,6 +970,7 @@ static void send_light_entities(void)
           pb_str(&b, 3, "Adaptive brightness adjustment"); pb_str(&b, 5, "mdi:brightness-percent"); pb_float(&b, 6, -100);
           pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
     }
+    /* the retired DisplayD backend's switches and brightness (PC tests only: the Echo's clock_* replace them) */
     if (listed(KEY_DISPLAY_ON)) {
         { PB(b, 160); pb_str(&b, 1, "matrix_display"); pb_fixed32(&b, 2, KEY_DISPLAY_ON); pb_str(&b, 3, "Matrix display");
           pb_str(&b, 5, "mdi:monitor-shimmer"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
@@ -977,13 +978,16 @@ static void send_light_entities(void)
           pb_str(&b, 5, "mdi:brightness-auto"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
         { PB(b, 160); pb_str(&b, 1, "matrix_display_24_hour_clock"); pb_fixed32(&b, 2, KEY_DISPLAY_CLOCK_24H); pb_str(&b, 3, "24-hour clock");
           pb_str(&b, 5, "mdi:clock-time-four-outline"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "matrix_display_brightness"); pb_fixed32(&b, 2, KEY_DISPLAY_LEVEL); pb_str(&b, 3, "Display brightness");
+          pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 1); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
+          pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
+    }
+    /* the matrix's free text: this fork's three settings, the text entity and the action (same ids as before) */
+    if (listed(KEY_DISPLAY_UPPERCASE)) {
         { PB(b, 160); pb_str(&b, 1, "matrix_display_uppercase"); pb_fixed32(&b, 2, KEY_DISPLAY_UPPERCASE); pb_str(&b, 3, "Uppercase display text");
           pb_str(&b, 5, "mdi:format-letter-case"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
         { PB(b, 160); pb_str(&b, 1, "matrix_display_assist_replies"); pb_fixed32(&b, 2, KEY_DISPLAY_ASSIST_REPLIES); pb_str(&b, 3, "Show Assist replies");
           pb_str(&b, 5, "mdi:comment-quote-outline"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
-        { PB(b, 160); pb_str(&b, 1, "matrix_display_brightness"); pb_fixed32(&b, 2, KEY_DISPLAY_LEVEL); pb_str(&b, 3, "Display brightness");
-          pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 1); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
-          pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
         { PB(b, 160); pb_str(&b, 1, "display_text_timeout"); pb_fixed32(&b, 2, KEY_DISPLAY_TEXT_TIMEOUT); pb_str(&b, 3, "Display text timeout");
           pb_str(&b, 5, "mdi:timer-outline"); pb_float(&b, 6, 0); pb_float(&b, 7, 300); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
           pb_str(&b, 11, "s"); pb_uint(&b, 12, 1); send_msg(LIST_NUMBER, &b); }
@@ -992,7 +996,7 @@ static void send_light_entities(void)
         { PB(b, 192);
           { PB(arg, 64); pb_str(&arg, 1, "text"); pb_uint(&arg, 2, SVC_STRING); pb_msg(&b, 3, &arg); }
           pb_str(&b, 1, "matrix_display_text"); pb_fixed32(&b, 2, KEY_DISPLAY_RENDER_TEXT);
-          pb_str(&b, 5, "Render UTF-8 text on the matrix display for the configured timeout (0 lets DisplayD calculate it)"); send_msg(LIST_SERVICE, &b); }
+          pb_str(&b, 5, "Render UTF-8 text on the matrix display for the configured timeout (0: as long as its width needs)"); send_msg(LIST_SERVICE, &b); }
     }
     /* separate volumes (main.c): the three beside the media player's, which is the music's; no entity category, controls
      * like the media player's volume */
@@ -1039,8 +1043,10 @@ static int listed(int key)
     case KEY_CLOCK_MODE: case KEY_CLOCK_TIMERS: case KEY_CLOCK_12H: case KEY_CLOCK_SHOW: return display_present();
     case KEY_CLOCK_AUTO: return display_present();
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
-    case KEY_DISPLAY_ON: case KEY_DISPLAY_ADAPTIVE: case KEY_DISPLAY_LEVEL: case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_CLOCK_24H: case KEY_DISPLAY_UPPERCASE: case KEY_DISPLAY_ASSIST_REPLIES:
-        return settings_find("display_on") != NULL;
+    case KEY_DISPLAY_ON: case KEY_DISPLAY_ADAPTIVE: case KEY_DISPLAY_LEVEL: case KEY_DISPLAY_CLOCK_24H:
+        return settings_find("display_on") != NULL;                 /* retired DisplayD backend (PC tests); clock_* on the Echo */
+    case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_UPPERCASE: case KEY_DISPLAY_ASSIST_REPLIES:
+        return settings_find("display_uppercase") != NULL;          /* display.c's free text, or the DisplayD stand-in */
     case KEY_PRIVACY_ENGAGE: return board.privacy_enable != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
@@ -1532,7 +1538,8 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
 static int display_text_set(const char *text)
 {
     int timeout = settings_get(settings_find("display_text_timeout"));
-    if (displayd_render(text, timeout)) return -1;
+    int rc = display_present() ? display_text_show(text, timeout, 0) : displayd_render(text, timeout);
+    if (rc) return -1;
     snprintf(display_text, sizeof display_text, "%s", text);
     send_setting(KEY_DISPLAY_RENDER_TEXT);
     return 0;

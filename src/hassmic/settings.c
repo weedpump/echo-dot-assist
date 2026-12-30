@@ -554,7 +554,8 @@ static int present(enum id i)
     case RADIO: case THREAD_ROLE: case ZIGBEE_ROLE: case THREAD_NAT64: case THREAD_PD: case THREAD_CSL: case RADIO_PROGRAM: return radio_present();
     case WIFI_ROAM: { const char *e = getenv("HASSMIC_WIFI_ROAMING"); return e ? *e == '1' : WIFI_ROAMING; }     /* tests */
     case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
-    case DISPLAY_ON: case DISPLAY_ADAPTIVE: case DISPLAY_LEVEL: case DISPLAY_TEXT_TIMEOUT: case DISPLAY_CLOCK_24H: case DISPLAY_UPPERCASE: case DISPLAY_ASSIST_REPLIES: return displayd_present();
+    case DISPLAY_ON: case DISPLAY_ADAPTIVE: case DISPLAY_LEVEL: case DISPLAY_CLOCK_24H: return displayd_present();   /* retired DisplayD backend: host tests only */
+    case DISPLAY_TEXT_TIMEOUT: case DISPLAY_UPPERCASE: case DISPLAY_ASSIST_REPLIES: return display_present() || displayd_present();
     case SCR_COLOUR: return colour_actual() >= 0;
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
@@ -903,7 +904,7 @@ static void put(enum id i, int v)
     case SCR_ADJUST: backlight_adjust = v; break;
     case DISPLAY_TEXT_TIMEOUT: display_text_timeout = v; break;
     case DISPLAY_CLOCK_24H: display_clock_24h = v; break;
-    case DISPLAY_UPPERCASE: atomic_store(&display_upper_on, v); break;
+    case DISPLAY_UPPERCASE: atomic_store(&display_upper_on, v); display_uppercase(v); break;
     case DISPLAY_ASSIST_REPLIES: display_assist_replies = v; break;
     case SCR_COLOUR: adaptive_colour = v; break;                /* main.sh as well */
     case SCREEN_TEXT: screen_words_on(v); break;
@@ -1008,9 +1009,9 @@ static int settings_write(void)
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
         } else if (i >= DISPLAY_ON && i <= DISPLAY_ASSIST_REPLIES && !present(i)) {
-            /* This fork's DisplayD settings (displayd.c): not active while display.c drives the matrix, but what the
-             * file says stays, for the features not ported onto display.c yet (uppercase, Assist replies, text timeout).
-             * With the DisplayD backend on (a PC test) present() is true and the setting saves as any other. */
+            /* The fork's DisplayD-era settings replaced by the clock's (display_on, brightness, adaptive, 24h): what the
+             * file says stays, for the migration and an export of an older Echo; the ones display.c still offers
+             * (uppercase, Assist replies, text timeout) are present() and save as any other. */
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;

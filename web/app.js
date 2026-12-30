@@ -230,17 +230,17 @@ const LAYOUT = {
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press', 'button_reset'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Connection', 'offline_ring'], ['Clock display', 'clock_display', 'clock_auto_brightness', 'clock_darkest', 'clock_brightness', 'clock_face', 'clock_12h', 'clock_timers'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS],
-    ['Matrix display', 'display_on', 'display_adaptive_brightness', 'display_brightness', 'display_clock_24h', 'display_uppercase', 'display_assist_replies']],
+    ['Matrix display', 'display_uppercase', 'display_assist_replies', 'display_on', 'display_adaptive_brightness', 'display_brightness', 'display_clock_24h']],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
 // icon: features.  parent: shown inside that feature's card while it is on.  tag: an extra badge.
 const HELP = {
-  display_on: { ha: true, help: 'Turns Cheesecake’s matrix display on or off through DisplayD. This is separate from the clock and text content: when off, DisplayD may keep a rendered item until the display is enabled again.' },
-  display_adaptive_brightness: { ha: true, help: 'Follows the room light using DisplayD’s stock adaptive brightness. Turn it off to use the manual display brightness slider.' },
-  display_brightness: { ha: true, help: 'The manual display brightness level, from 1 to 100. It is used when adaptive brightness is off.' },
-  display_text_timeout: { ha: true, help: 'How long text sent from this page or Home Assistant stays on the matrix. Choose 1–300 seconds, or 0 to let DisplayD calculate a duration from the text width.' },
-  display_clock_24h: { ha: true, help: 'Shows the native clock in 24-hour format instead of 12-hour format.' },
+  display_on: { ha: true, help: 'Turns the matrix display on or off. On this Echo the clock display settings above (Lights › Clock display) are the ones it shows.' },
+  display_adaptive_brightness: { ha: true, help: 'Follows the room light (the clock display’s automatic brightness).' },
+  display_brightness: { ha: true, help: 'The manual display brightness level, from 1 to 100 (the clock display’s brightness).' },
+  display_text_timeout: { ha: true, help: 'How long text sent from this page or Home Assistant stays on the matrix. Choose 1–300 seconds, or 0 to let the display calculate a duration from the text width (3 seconds when it fits, one scroll through otherwise).' },
+  display_clock_24h: { ha: true, help: 'Shows the clock in 24-hour format instead of 12-hour format.' },
   display_uppercase: { ha: true, help: 'Shows text this Echo generates itself — song titles and artist names from Bluetooth or Music Assistant — in capitals, which the matrix font reads better. Text you type in yourself stays as you wrote it.' },
   display_assist_replies: { ha: true, help: 'Puts what Home Assistant\'s Assist answers on the matrix when the answer plainly states one of its facts: a temperature with its weather symbol, the day\'s high and low, or a humidity or battery level. It reads German and English, and it is careful: an answer that states none of those shows nothing, so a number from an unrelated reply never reaches the display. The question you asked helps read a bare number: "45%" after "how is the battery?" is a battery level. What shows goes back to the clock when "Display text stays for" has passed.' },
   mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
@@ -1487,7 +1487,7 @@ const PAGE_BUILD = {
   lights: (el, list) => {
     const timeout = list.find((s) => s.name === 'display_text_timeout');
     const cards = settingCards(list.filter((s) => s !== timeout), 'lights');
-    if (list.some((s) => s.name === 'display_on')) cards.push(displayTextCard(timeout));
+    if (list.some((s) => s.name === 'display_text_timeout' || s.name === 'display_uppercase' || s.name === 'display_on')) cards.push(displayTextCard(timeout));
     el.append(flow(cards)); buildRing(el);
   },
   screen: (el, list) => {      // ring.js: the designs and where they show

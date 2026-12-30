@@ -1,26 +1,18 @@
-> [!IMPORTANT]
-> **On the build after the switch to the daemon's own clock driver, this page describes the earlier DisplayD-based
-> matrix build.** Hassmic now draws the clock display itself (`display.c`, the same driver upstream uses): the clock,
-> timers, brightness, automatic brightness, 12-hour clock and the `clock_show` action are described in
-> [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display). The **Matrix display** and **Matrix text** cards,
-> the matrix text entity and action, the music titles, the uppercase option and the Assist replies on this page are
-> kept in Hassmic and are being ported onto that driver; they are not active in this build. Existing values carry over:
-> on and off, brightness, adaptive brightness and the 24-hour clock go to the clock's settings of the same name, the
-> other settings stay saved.
-
 # Matrix display
 
-The **Echo Dot 5 with clock** (codenamed `cheesecake`) has a 5 × 21 dot matrix behind its clock. With this project's
-firmware it shows the clock, a running timer, the volume and the current music title, and, if you like, what the Assist
-assistant answers. This page is about that display. The port keeps Amazon's own display service, **DisplayD**, on Fire OS
-6.5.7.5 / **8349**: the Echo's clock, its brightness and its animations stay Amazon's, and Hassmic only gives DisplayD
-text to show.
+The **Echo Dot 5 with clock** (codenamed `cheesecake`) has a 5 × 21 dot matrix behind its clock. Hassmic draws it itself
+(`display.c`): the clock, timers, brightness, music titles, volume changes, text from Home Assistant and, if you like,
+what the Assist assistant answers. Amazon's own display service (DisplayD) is stopped once Hassmic has the LED files.
+This fork pins Fire OS 6.5.7.5 / **8349**; the glyph map (`LEDSegmentConfig.json`, stock's plus fog and the ↑ ↓ arrows)
+comes with the update and is mounted at every start (and used by Hassmic's own text renderer).
 
 > [!TIP]
 > **The short version.** On the Echo Dot 5 with clock, the matrix shows the clock when nothing else does. Music titles
-> scroll across it, a timer counts down on it, and the **Lights** page has a **Matrix display** card and a **Matrix
-> text** card where you choose what it does. Assist replies show weather, high and low, a humidity or a battery level —
-> and nothing at all when the answer states no such fact.
+> scroll across it, a timer counts down on it, a volume change shows the level for three seconds, and the **Lights**
+> page has a **Clock display** card, a **Matrix display** card (uppercase, Assist replies) and a **Matrix text** card
+> where you choose what it does. Assist replies show weather, high and low, a humidity or a battery level — and nothing
+> at all when the answer states no such fact. The clock's own settings are in
+> [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display).
 
 - [Which Echos](#which-echos)
 - [What shows on the matrix](#what-shows-on-the-matrix)
@@ -34,40 +26,38 @@ text to show.
 ## Which Echos
 
 Only the Echo Dot 5 with clock. Every other supported Echo shows a light ring (the Echo Input one light) instead,
-which is [Light ring](Light-ring.md). The display also needs the Echo's own firmware **8349** (Fire OS 6.5.7.5): the
-update installs Hassmic's glyph map and the boot helper mounts it over DisplayD's, so the display keeps working across
-updates. The Echo Dot 5 without the clock uses the ring like the other Dots.
+which is [Light ring](Light-ring.md). The display runs on Fire OS **8349** (Fire OS 6.5.7.5), the build this fork pins:
+the update installs Hassmic's glyph map and the boot helper mounts it over the stock one, so the display keeps working
+across updates. The Echo Dot 5 without the clock uses the ring like the other Dots.
 
 ## What shows on the matrix
 
-Whichever DisplayD decides to show. A text or a reply takes the matrix until its time is up, then the clock returns.
+Whichever Hassmic decides is most important; what shows for a while returns to what was there before.
 
 | You see | When |
 |---|---|
-| the clock | nothing else shows; the format follows **24-hour clock** |
-| a timer counting down | a timer runs; the one that ends first shows |
-| a volume number | the volume changes, then the clock comes back after about three seconds |
-| a music title | Music Assistant plays here, or a phone plays over Bluetooth; the title scrolls |
-| `⏸` | music pauses or stops, for two seconds |
-| text you send | through the **Matrix text** card, Home Assistant's text entity, or an automation |
+| a ringing timer, or a timer counting down | a timer rings (00:00 pulses) or has less than an hour left; the timers come first and are never pushed out for good (their dot at the top right says one runs) |
+| what an automation sent with `clock_show` | the action's text while its hold lasts (a temperature with its unit, a weather icon, both) |
+| a volume number | the volume changes (keys, page or Home Assistant), for three seconds |
+| text you send | through the **Matrix text** card, Home Assistant's text entity or action, for **Display text timeout** seconds |
 | what Assist answered | with **Show Assist replies** on, when the answer states a fact the display can show |
+| a music title | Music Assistant plays here, or a phone plays over Bluetooth; `Artist - Title` scrolls across the matrix |
+| `⏸` | music pauses or stops, for two seconds, then the clock returns |
+| the clock | nothing else shows; 24- or 12-hour, or the temperature face taking turns with the last `clock_show` text (see [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)) |
 
-The Echo's own screens — its clock, its animations — stay Amazon's. A text stays for **Display text timeout**; at
-0 DisplayD decides how long the text needs from its width.
+A text or a reply stays for **Display text timeout**; at 0 Hassmic judges its time from its width (3 seconds when it fits,
+one full scroll through otherwise). Music plays on until it stops; a title that is longer than the display scrolls.
 
 ## The Lights page
 
-The **Lights** page of the [settings page](Settings-page.md) has two cards for the clock model, beside the light
-ring's:
+The **Lights** page of the [settings page](Settings-page.md) has the cards for the clock model, beside the light
+ring's. The clock, its brightness and 12-hour setting are in **Clock display** (and in Home Assistant as the clock's
+entities; [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)); the fork's two others:
 
 | Card | What is in it |
 |---|---|
-| **Matrix display** | **Matrix display** (on/off), **Adaptive display brightness**, **Display brightness**, **24-hour clock**, **Uppercase display text**, **Show Assist replies** |
+| **Matrix display** | **Uppercase display text**, **Show Assist replies** |
 | **Matrix text** | A text box (up to 255 bytes of UTF-8) and its **Show text** button, and **Display text timeout** |
-
-**Matrix display** switches the whole display on or off through DisplayD. **Adaptive display brightness** follows the
-room on Amazon's own curve; **Display brightness** is the fixed level used while adaptive brightness is off. **24-hour
-clock** shows the clock in 24-hour form instead of 12-hour.
 
 Text from the **Matrix text** card, the **Matrix text** entity in Home Assistant and the action `matrix_display_text`
 all show the same way, for **Display text timeout** seconds. Text you type yourself is shown exactly as typed, capitals
@@ -80,8 +70,9 @@ When Music Assistant plays on the Echo (a Sendspin player) or a phone plays over
 stopping replaces it with `⏸` for two seconds, then the clock returns. The title comes from the music server or from
 the phone's own player (AVRCP), not from the audio itself, so a stream without metadata shows nothing.
 
-The matrix is small: a title longer than the display scrolls across it at DisplayD's own pacing, and the clock
-returns when the render's time is over. A title is cut down to what fits one render, and only what the font has is
+The matrix is small: a title longer than the display scrolls across it one column every 120 ms, and the clock
+returns when the music stops or pauses. An empty title, one over 255 bytes or one that is not UTF-8 clears the source's
+title, and a source starting clears the other's, so no stale title stays after a switch. Only what the font has is
 shown.
 
 ## Uppercase display text
@@ -142,22 +133,22 @@ If no fact shows, the reply is still spoken as usual — only the matrix stays o
 
 ### The matrix stays dark
 
-Check **Lights › Matrix display** is on, then **Display brightness** (or switch **Adaptive display brightness** off to
-take a fixed level). If the Echo was just updated, its DisplayD restarts once; the log says `display-map` when the map
-was mounted. A matrix that stays dark after a restart while the ring and sound work is worth a line in
-[Troubleshooting](Troubleshooting.md).
+Check **Lights › Clock display** is on, then **Clock brightness** (or switch **Clock auto brightness** off to take a
+fixed level). If the Echo was just updated, its stock displayd may start once; Hassmic stops it again; the log says
+`clock display:` when Hassmic has the LED files. A matrix that stays dark after a restart while the ring and sound work
+is worth a line in [Troubleshooting](Troubleshooting.md).
 
 ### A text does not appear
 
-Text is limited to 255 bytes of UTF-8, and only glyphs the stock font has are shown. A text that is not shown at all
-usually means the display is off, the text is too long, or its time was 0 and DisplayD judged it too short. Try a short
-plain text and 15 seconds.
+Text is limited to 255 bytes of UTF-8, and only glyphs the font has are shown (one the map lacks is tried as its upper
+case, else shown as `?`). A text that is not shown at all usually means the display is off, the text is too long, or its
+time was 0 and the text is empty. Try a short plain text and 15 seconds.
 
 ### An Assist reply shows nothing
 
 That is usually right: the answer stated no weather fact, a humidity or a battery level. Weather answers work best when
 they name the condition and the temperature in one sentence ("Heute ist es sonnig mit 12 Grad"). A reply about a timer,
-a light or a recipe shows nothing by design.
+a light or a recipe shows nothing by design. A reply that is cancelled or fails takes its fact away at once.
 
 ### Lowercase is hard to read
 
