@@ -29,6 +29,14 @@ int  display_least(int set);             /* "clock_darkest" 1..100: the level au
 int  display_show(const char *text, int hold_s, char *err, size_t cap);
 int  display_12h(int set);             /* "clock_12h": the twelve-hour clock; -1 reads */
 
+/* Free text the daemon draws itself (displaytext.c, its glyph map from LEDSegmentConfig.json): the matrix text (web,
+ * Home Assistant) and the Assist replies.  UTF-8, at most 255 bytes; TIMEOUT_S seconds it stays (0: as long as its
+ * width needs, displaytext.h's display_line_auto_ms); UPPERCASE: auto-generated text in capitals when "display_uppercase"
+ * is on (manual text passes 0).  Timers and clock_show's hold come first, then this, then the face.  0 ok, -1 refused. */
+int  display_text_show(const char *utf8, int timeout_s, int uppercase);
+int  display_text_valid(const char *utf8); /* what display_text_show takes */
+int  display_uppercase(int set);           /* "display_uppercase", on by default; -1 reads */
+
 /* Parts of display.c for the unit test.  Stock's brightness table (led_display_config.json): per step what a lit dot's
  * frame value, the brightness file and the global file get, for a driver (its driver_name) and the cap colour (idme
  * alsparams capcolor; -1 or one it does not know: the lowest of each step).  0, or -1 */

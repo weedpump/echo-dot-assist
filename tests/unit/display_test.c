@@ -5,6 +5,7 @@
 #include "../../src/hassmic/core.h"
 #include "../../src/hassmic/clock.h"
 #include "../../src/hassmic/display.h"
+#include "../../src/hassmic/displaytext.h"
 #include "../../src/hassmic/ringlive.h"
 #include <math.h>
 #include <pthread.h>
@@ -114,6 +115,58 @@ static int pic(void)
 static void want(const char *a, const char *b, const char *c, const char *d, const char *e)
 {
     const char *l[5] = { a, b, c, d, e }; for (int i = 0; i < 5; i++) snprintf(want_pic[i], 23, "%-21s", l[i]);
+}
+/* the free-text layers (display.c + displaytext.c): the glyph map copied into the fake LED folder, the expected
+ * picture from displaytext itself (its layout and glyphs are displaytext_test.c's), so what is checked here is the
+ * layer, its timing, priorities and the return to the face */
+static struct display_font tfont;
+static void tfont_copy(void)
+{
+    FILE *in = fopen("devices/cheesecake/LEDSegmentConfig.json", "rb"), *out;
+    char p[200]; snprintf(p, sizeof p, "%s/LEDSegmentConfig.json", dir);
+    if (!in || !(out = fopen(p, "wb"))) { if (in) fclose(in); fails++; return; }
+    char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in))) if (fwrite(b, 1, n, out) != n) { fails++; break; }
+    fclose(in); fclose(out);
+}
+static int tfont_load(void)
+{
+    char p[200]; snprintf(p, sizeof p, "%s/LEDSegmentConfig.json", dir);
+    FILE *f = fopen(p, "rb"); if (!f) return -1;
+    static char js[1 << 18]; size_t n = fread(js, 1, sizeof js - 1, f); fclose(f); js[n] = 0;
+    return display_font_load(&tfont, js, n);
+}
+static int canvas_is(const char *text, int upper, int shift)
+{
+    struct display_line l; unsigned char c[5][21]; memset(c, 0, sizeof c);
+    if (display_line_build(&tfont, text, upper, &l)) return 0;
+    display_line_draw(&l, shift, c);
+    for (int r = 0; r < 5; r++) for (int x = 0; x < 21; x++) if (dot(r, x) != c[r][x]) return 0;
+    return 1;
+}
+static int canvas_some_shift(const char *text, int upper)
+{
+    struct display_line l;
+    if (display_line_build(&tfont, text, upper, &l)) return 0;
+    int cycle = l.width + DISPLAY_SCROLL_GAP;
+    if (!display_line_scrolls(&l)) return canvas_is(text, upper, 0);
+    for (int sh = 0; sh < cycle; sh++) if (canvas_is(text, upper, sh)) return 1;
+    return 0;
+}
+static int settled(void) { for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) if (dot(r, c) < 0) return 0; return 1; }
+static int wait_canvas(const char *text, int upper, int shift, int ms)
+{
+    for (int i = 0; i < ms / 20; i++) { if (settled() && canvas_is(text, upper, shift)) return 1; usleep(20000); }
+    return settled() && canvas_is(text, upper, shift);
+}
+static int wait_scroll(const char *text, int upper, int ms)
+{
+    for (int i = 0; i < ms / 20; i++) { if (settled() && canvas_some_shift(text, upper)) return 1; usleep(20000); }
+    return settled() && canvas_some_shift(text, upper);
+}
+static int wait_away(const char *text, int upper, int ms)
+{
+    for (int i = 0; i < ms / 20; i++) { if (settled() && !canvas_some_shift(text, upper)) return 1; usleep(20000); }
+    return settled() && !canvas_some_shift(text, upper);
 }
 static int dark(void) { for (int i = 0; i < 3; i++) { const char *t = get(file(led, i, "frame")); if (strlen(t) != 72 || strspn(t, "0") != 72) return 0; } return 1; }
 static int bright_want; static int bright(void) { for (int i = 0; i < 3; i++) if (atoi(get(file(led, i, "brightness"))) != bright_want) return 0; return 1; }
@@ -308,6 +361,77 @@ static void clockface(void)
     zoned = 1; check(until(face_now, 3000), "both set: the time");
 }
 
+static void texts(void)
+{
+    char e[80];
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    check(!tfont_load(), "the glyph map of the fake Echos folder loads");
+    display_auto(0); display_timers(0);
+    display_start();
+    check(until(settled, 3000) && !dark(), "the face is drawn first");
+
+    /* free text, centred, as the font lays it out */
+    const char *hi = "Hi \xc3\xa4";
+    check(!display_text_show(hi, 3, 0), "a UTF-8 text is taken");
+    check(wait_canvas(hi, 0, 0, 3000), "Hi ä (UTF-8) drawn centred, dot for dot");
+    check(wait_away(hi, 0, 4500), "after its 3 s the face is back");
+
+    /* manual text is never uppercased; auto-generated text with the setting on is */
+    display_uppercase(0);
+    check(!display_text_show("abc", 3, 1) && wait_canvas("abc", 0, 0, 2500), "uppercase off: generated text stays as it is");
+    display_uppercase(1);
+    check(!display_text_show("abc", 3, 1) && wait_canvas("ABC", 0, 0, 2500), "uppercase on: generated text in capitals");
+    check(!display_text_show("abc", 3, 0) && wait_canvas("abc", 0, 0, 2500), "manual text (uppercase 0) is never uppercased");
+    check(display_uppercase(-1) == 1, "the setting reads back");
+
+    /* refused: not UTF-8, too long, negative timeout; nothing shown changes */
+    check(display_text_show("\xff\xfe", 3, 0) == -1 && display_text_show("\xe2\x98", 3, 0) == -1, "invalid UTF-8 refused");
+    { char big[300]; memset(big, 'a', 256); big[256] = 0; check(display_text_show(big, 3, 0) == -1, "over 255 bytes refused"); }
+    check(display_text_show("ok", -1, 0) == -1 && display_text_show("ok", 301, 0) == -1, "timeouts out of range refused");
+    check(wait_canvas("abc", 0, 0, 1000), "a refused text leaves the one shown");
+
+    /* timeout 0: the width gives the time (3 s when it fits) */
+    check(!display_text_show("ab", 0, 0) && wait_canvas("ab", 0, 0, 1000), "timeout 0: shown");
+    usleep(1800000); check(settled() && canvas_is("ab", 0, 0), "timeout 0: still there after 1.8 s");
+    check(wait_away("ab", 0, 4500), "timeout 0: gone after its 3 s (the face back)");
+
+    /* a long text scrolls: the picture moves left, then the face returns when its time is up */
+    const char *long_text = "This title does not fit the matrix at all";
+    check(!display_text_show(long_text, 5, 0) && wait_scroll(long_text, 0, 2500), "a long text scrolls");
+    unsigned char first[5][21];
+    for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) first[r][c] = (unsigned char)(dot(r, c) != 0);
+    usleep(450000);
+    check(wait_scroll(long_text, 0, 2000), "still a marquee frame after 450 ms");
+    int moved = 0; for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) if ((first[r][c] != 0) != (dot(r, c) != 0)) moved = 1;
+    check(moved, "the marquee moved");
+    check(wait_away(long_text, 0, 6500), "after its 5 s the face is back");
+
+    /* an empty text clears what was shown */
+    check(!display_text_show("AB", 30, 0) && wait_canvas("AB", 0, 0, 1000), "a text shown for 30 s");
+    check(!display_text_show("", 1, 0) && wait_away("AB", 0, 1500), "an empty text takes it away at once");
+
+    /* priorities: timers over the text; clock_show's hold over the text; both give the text back */
+    display_timers(1);
+    check(!display_text_show("HI", 30, 0) && wait_canvas("HI", 0, 0, 1000), "text for the priority checks");
+    pthread_mutex_lock(&core_lock); running = 1; left = 64500; pthread_mutex_unlock(&core_lock);
+    { int gone = 0; for (int i = 0; i < 80 && !gone; i++) { usleep(20000); gone = settled() && !canvas_is("HI", 0, 0); } check(gone, "a running timer takes over the text"); }
+    pthread_mutex_lock(&core_lock); left = 3600000; pthread_mutex_unlock(&core_lock);
+    check(wait_canvas("HI", 0, 0, 2500), "an hour and more left: the text again (the dot stays)");
+    pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
+    check(!display_show("8", 2, e, sizeof e) && wait_canvas("8", 0, 0, 1000), "clock_show's hold over the text");
+    check(wait_canvas("HI", 0, 0, 3500), "after the hold: the text returns");
+
+    /* the display off hides all of it; on again shows the text still valid */
+    display_on(0); check(until(dark, 1500), "off: dark");
+    display_on(1); check(wait_canvas("HI", 0, 0, 2500), "on again: the text");
+
+    /* shutdown: dark, and another text is not drawn after it */
+    display_shutdown(); check(dark(), "shutdown: dark");
+    display_text_show("ZZ", 5, 0); usleep(500000); check(dark(), "nothing drawn after the shutdown");
+    display_font_free(&tfont);
+}
+
 int main(void)
 {
     struct display_duty d[DISPLAY_STEPS];
@@ -345,6 +469,7 @@ int main(void)
     echo(none, NULL, NULL, NULL);
     echo(notable, "aw21036", "device/whitebalance", "led_display_config.json");
     echo(clockface, "aw21036", "device/whitebalance", NULL);
+    echo(texts, "aw21036", "device/whitebalance", NULL);
     for (int st; wait(&st) > 0; ) fails += WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     char c[100]; snprintf(c, sizeof c, "rm -rf %s", dir); if (system(c)) fails++;
     printf("display_test: %s\n", fails ? "FAILED" : "all ok");

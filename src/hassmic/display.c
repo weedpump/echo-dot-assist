@@ -58,6 +58,7 @@
 #include "board.h"
 #include "clock.h"
 #include "core.h"
+#include "displaytext.h"
 #include "json.h"
 #include "logread.h"
 #include "monocond.h"
@@ -566,6 +567,42 @@ static struct tok held[MAXTOK]; static int held_n;   /* a hold's line, while it 
 static long long hold_until;                       /* when the hold ends, on the monotonic clock (ms) */
 static int started, warned_empty;
 
+/* Free text (display_text_show; displaytext.c): the glyph map, loaded once at display_start, and the message layer
+ * between clock_show's hold and the face.  One message at a time (the web/Home Assistant text and the Assist replies);
+ * a newer one replaces it; UNTIL is monotonic ms, 0 until its width gives its time (display_line_auto_ms). */
+static struct display_font font;
+static int font_tried;
+static int uppercase_state = 1;                    /* "display_uppercase" */
+struct msg { int valid, upper; char text[DISPLAY_TEXT_MAX]; long long start, until; };
+static struct msg msg;
+static long long compose_wake;                     /* when the shown layer next changes, besides the second's tick (lock held) */
+
+static void font_ensure(void)
+{
+    if (font.n || font_tried) return;
+    font_tried = 1;
+    const char *env = getenv("HASSMIC_DISPLAY_FONT"), *root = getenv("HASSMIC_LED_ROOT");
+    char b1[300], *js = NULL;
+    const char *paths[3]; int np = 0;
+    if (env && *env) paths[np++] = env;
+    if (root && *root) { snprintf(b1, sizeof b1, "%s/LEDSegmentConfig.json", root); paths[np++] = b1; }
+    paths[np++] = "/system/etc/LEDSegmentConfig.json";
+    for (int i = 0; i < np && !font.n; i++) {
+        FILE *f = fopen(paths[i], "r");
+        if (!f) continue;
+        if (!js && !(js = malloc(1 << 18))) { fclose(f); break; }
+        size_t n = fread(js, 1, 1 << 18, f);
+        fclose(f);
+        if (n && n < (1u << 18) && !display_font_load(&font, js, n)) {
+            fprintf(stderr, "clock display: %d glyphs of %s\n", font.n, paths[i]);
+            break;
+        }
+    }
+    free(js);
+    if (!font.n && !display_font_builtin(&font))
+        fprintf(stderr, "clock display: no LEDSegmentConfig.json: built-in digits only for free text\n");
+}
+
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 static void poke(void) { poked = 1; pthread_cond_signal(&tick); }      /* lock held */
 
@@ -632,6 +669,41 @@ int display_12h(int set)                            /* -1 reads */
     return set;
 }
 
+int display_uppercase(int set)
+{
+    pthread_mutex_lock(&lock);
+    if (set >= 0) { uppercase_state = !!set; poke(); set = 0; }
+    else set = uppercase_state;
+    pthread_mutex_unlock(&lock);
+    return set;
+}
+
+int display_text_valid(const char *text) { return display_utf8_valid(text, NULL); }
+
+int display_text_show(const char *text, int timeout_s, int uppercase)
+{
+    struct display_line line;
+    if (!text || timeout_s < 0 || timeout_s > 300 || !display_utf8_valid(text, NULL)) return -1;
+    font_ensure();
+    if (uppercase && display_uppercase(-1)) {
+        char up[DISPLAY_TEXT_MAX];
+        if (display_upper(up, sizeof up, text) < 0 || display_line_build(&font, up, 0, &line)) return -1;
+        pthread_mutex_lock(&lock);
+        memset(&msg, 0, sizeof msg);
+        if (up[0]) { msg.valid = 1; snprintf(msg.text, sizeof msg.text, "%s", up); msg.start = mono_ms(); msg.until = timeout_s ? msg.start + timeout_s * 1000LL : 0; }
+        poke();
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
+    if (display_line_build(&font, text, 0, &line)) return -1;
+    pthread_mutex_lock(&lock);
+    memset(&msg, 0, sizeof msg);
+    if (text[0]) { msg.valid = 1; msg.upper = 0; snprintf(msg.text, sizeof msg.text, "%s", text); msg.start = mono_ms(); msg.until = timeout_s ? msg.start + timeout_s * 1000LL : 0; }
+    poke();
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+
 int display_show(const char *text, int hold_s, char *err, size_t cap)
 {
     char why[64];
@@ -687,14 +759,31 @@ static struct timers timers_now(void)
 static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned char dots[3][36])
 {
     int kind = 0;
+    long long nowm = mono_ms();
+    compose_wake = 0;
     if (timers_state && tr->ringing) {
         countdown(0, dots); kind = 1;
         for (int c = 0; c < 3; c++) for (int s = 0; s < 36; s++) if (dots[c][s]) dots[c][s] = (unsigned char)(tr->ringing - 1);
     } else if (timers_state && tr->running && tr->left < TIMER_SHOWN_MS) {
         countdown(tr->left, dots); kind = 1;
-    } else if (held_n && mono_ms() < hold_until) {
+    } else if (held_n && nowm < hold_until) {
         compose_tokens(held, held_n, dots);
+    } else if (msg.valid && (msg.until == 0 || nowm < msg.until)) {
+        struct display_line line;
+        if (display_line_build(&font, msg.text, msg.upper, &line) == 0) {
+            if (!msg.until) msg.until = msg.start + display_line_auto_ms(line.width);
+            memset(canvas, 0, sizeof canvas);
+            if (display_line_scrolls(&line)) {
+                long long k = (nowm - msg.start) / DISPLAY_SCROLL_MS;
+                display_line_draw(&line, (int)k, canvas);
+                kind = 1;
+                compose_wake = msg.start + (k + 1) * DISPLAY_SCROLL_MS;
+            } else display_line_draw(&line, 0, canvas);
+            canvas_dots(dots);
+            if (msg.until && (!compose_wake || msg.until < compose_wake)) compose_wake = msg.until;
+        } else msg.valid = 0;
     } else {
+        msg.valid = 0;
         held_n = 0;                                          /* the hold is over */
         if (mode_state == DISPLAY_TEMPERATURE && !kept_n
             && !warned_empty) { warned_empty = 1; fprintf(stderr, "clock display: the temperature face has nothing yet, the time stays\n"); }
@@ -750,6 +839,7 @@ static long long redraw(struct tm *tm, time_t now)      /* TM NULL: no time know
     level = !on_state ? 0 : auto_state && auto_now >= 0 ? auto_now : level_state;
     if (!on_state) memset(dots, 0, sizeof dots);
     else kind = compose(tm, now, &tr, dots);
+    long long layer_wake = compose_wake;
     pthread_mutex_unlock(&lock);
 
     pthread_mutex_lock(&paint_lock);
@@ -762,8 +852,11 @@ static long long redraw(struct tm *tm, time_t now)      /* TM NULL: no time know
     }
     pthread_mutex_unlock(&paint_lock);
     last_kind = kind;
-    if (kind && tr.ringing) return tr.at + step;
-    return kind && tr.left > 0 ? tr.at + (tr.left - 1) % 1000 + 5 : 0;      /* (the second is rounded up) */
+    long long nxt = 0;
+    if (kind && tr.ringing) nxt = tr.at + step;
+    else if (kind && tr.left > 0) nxt = tr.at + (tr.left - 1) % 1000 + 5;      /* (the second is rounded up) */
+    if (layer_wake && (!nxt || layer_wake < nxt)) nxt = layer_wake;
+    return nxt;
 }
 
 static void *display_thread(void *arg)
@@ -788,7 +881,10 @@ static void *display_thread(void *arg)
         clock_gettime(CLOCK_MONOTONIC, &ts);       /* monotonic clock's (monocond.h) */
         ts.tv_nsec += 1000000000L - wall.tv_nsec;
         if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
-        if (next) { ts.tv_sec = (time_t)(next / 1000); ts.tv_nsec = (long)(next % 1000) * 1000000L; }
+        if (next) {                                 /* earlier than the next second when an animation or a layer asks */
+            struct timespec nt = { (time_t)(next / 1000), (long)(next % 1000) * 1000000L };
+            if (nt.tv_sec < ts.tv_sec || (nt.tv_sec == ts.tv_sec && nt.tv_nsec < ts.tv_nsec)) ts = nt;
+        }
         pthread_mutex_lock(&lock);
         while (!poked && pthread_cond_timedwait(&tick, &lock, &ts) == 0) ;     /* a setting's signal before it */
         pthread_mutex_unlock(&lock);
@@ -803,6 +899,7 @@ void display_start(void)
     for (int c = 0; c < 3; c++) for (int i = 0; i < W_FILES; i++) wf[c][i].fd = -1;
     map_build();
     table_load();
+    font_ensure();
     if (pthread_create(&th, NULL, display_thread, NULL)) { fprintf(stderr, "clock display: the thread did not start\n"); return; }
     pthread_detach(th);
     started = 1;

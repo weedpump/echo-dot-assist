@@ -126,9 +126,9 @@ static int backlight_auto, backlight_level = 47, backlight_adjust;
 static int display_text_timeout = 10, display_clock_24h;
 /* on by default: the DisplayD font reads capitals far better than lower case (docs/re-displayd-cheesecake.md).
  * Atomic because displayd_media_title runs on the a2dp and Sendspin threads without core_lock. */
-static atomic_int display_uppercase = 1;
+static atomic_int display_upper_on = 1;
 
-int settings_display_uppercase(void) { return atomic_load(&display_uppercase); }
+int settings_display_uppercase(void) { return atomic_load(&display_upper_on); }
 /* on by default: what Home Assistant's pipeline answers (a weather report, a battery level) shows on the matrix as
  * its facts — ☀ 12°C, ↑12°C ↓3°C, 45% — read conservatively (assistreply.c, docs/re-displayd-cheesecake.md).
  * Plain int: only proto_esphome.c's on_event reads it, with core_lock held. */
@@ -903,7 +903,7 @@ static void put(enum id i, int v)
     case SCR_ADJUST: backlight_adjust = v; break;
     case DISPLAY_TEXT_TIMEOUT: display_text_timeout = v; break;
     case DISPLAY_CLOCK_24H: display_clock_24h = v; break;
-    case DISPLAY_UPPERCASE: atomic_store(&display_uppercase, v); break;
+    case DISPLAY_UPPERCASE: atomic_store(&display_upper_on, v); break;
     case DISPLAY_ASSIST_REPLIES: display_assist_replies = v; break;
     case SCR_COLOUR: adaptive_colour = v; break;                /* main.sh as well */
     case SCREEN_TEXT: screen_words_on(v); break;
