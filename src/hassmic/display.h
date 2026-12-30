@@ -45,6 +45,7 @@ int  display_uppercase(int set);           /* "display_uppercase", on by default
 #define DISPLAY_MUSIC_A2DP 2
 void display_music_playing(int source, int on);
 int  display_music_title(int source, const char *artist, const char *title);
+void display_volume(int level);           /* 0..100: the level for 3 s, then what showed before (timers stay above) */
 
 /* Parts of display.c for the unit test.  Stock's brightness table (led_display_config.json): per step what a lit dot's
  * frame value, the brightness file and the global file get, for a driver (its driver_name) and the cap colour (idme

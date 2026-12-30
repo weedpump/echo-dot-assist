@@ -522,6 +522,63 @@ static void music(void)
     display_font_free(&tfont);
 }
 
+static void volume(void)
+{
+    char e[80];
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    check(!tfont_load(), "volume: the glyph map loads");
+    display_auto(0); display_timers(0);
+    display_start();
+    check(until(settled, 3000) && !dark(), "volume: the face first");
+
+    /* a change shows the level, centred; after 3 s the face returns */
+    display_volume(42);
+    check(wait_canvas("42", 0, 0, 2500), "volume 42 shown");
+    check(wait_away("42", 0, 4500), "after 3 s the face is back");
+    /* a second change replaces the number and starts the 3 s again */
+    display_volume(42); check(wait_canvas("42", 0, 0, 2000), "42 again");
+    usleep(2000000); display_volume(73);
+    check(wait_canvas("73", 0, 0, 2500), "73 replaces the number");
+    usleep(2000000); check(settled() && canvas_is("73", 0, 0), "still 73 two seconds after the last change");
+    check(wait_away("73", 0, 3000), "gone 3 s after the last change");
+
+    /* a text below returns after the volume's 3 s */
+    check(!display_text_show("HI", 30, 0) && wait_canvas("HI", 0, 0, 2000), "a text under the volume");
+    display_volume(55);
+    check(wait_canvas("55", 0, 0, 2500), "volume over the text");
+    check(wait_canvas("HI", 0, 0, 4500), "after 3 s the text returns");
+    /* music below returns too */
+    check(!display_text_show("", 1, 0) && wait_away("HI", 0, 1500), "the text cleared");
+    display_uppercase(0);
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("a - c", 0, 0, 2000), "music under the volume");
+    display_volume(64);
+    check(wait_canvas("64", 0, 0, 2500), "volume over the music");
+    check(wait_canvas("a - c", 0, 0, 4500), "after 3 s the music title returns");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
+    wait_away("a - c", 0, 2500);
+    display_uppercase(1);
+
+    /* timers stay above the volume: a running timer is not displaced by a volume change */
+    display_timers(1);
+    pthread_mutex_lock(&core_lock); running = 1; left = 64500; pthread_mutex_unlock(&core_lock);
+    display_volume(88);
+    usleep(900000);
+    check(settled() && !canvas_is("88", 0, 0), "a running timer stays above the volume");
+    pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
+    display_timers(0);
+    wait_away("88", 0, 1500);
+
+    /* out-of-range levels and a display that is off: nothing drawn; on again the face */
+    display_on(0); check(until(dark, 1500), "off: dark");
+    display_volume(50); usleep(400000); check(dark(), "volume change while off: still dark");
+    display_on(1); check(until(settled, 2000) && wait_away("50", 0, 4500), "on again, the old level over");
+    display_volume(-1); display_volume(101); usleep(600000);
+    check(settled() && canvas_is("50", 0, 0) == 0 && canvas_is("101", 0, 0) == 0, "out-of-range levels ignored");
+    display_font_free(&tfont);
+}
+
 int main(void)
 {
     struct display_duty d[DISPLAY_STEPS];
@@ -561,6 +618,7 @@ int main(void)
     echo(clockface, "aw21036", "device/whitebalance", NULL);
     echo(texts, "aw21036", "device/whitebalance", NULL);
     echo(music, "aw21036", "device/whitebalance", NULL);
+    echo(volume, "aw21036", "device/whitebalance", NULL);
     for (int st; wait(&st) > 0; ) fails += WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     char c[100]; snprintf(c, sizeof c, "rm -rf %s", dir); if (system(c)) fails++;
     printf("display_test: %s\n", fails ? "FAILED" : "all ok");

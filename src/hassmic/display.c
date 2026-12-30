@@ -581,6 +581,8 @@ static char music_text[DISPLAY_TEXT_MAX];
 static long long music_start;
 static int pause_valid;
 static long long pause_until;
+static int vol_valid, vol_level;                   /* the level while it changes: 3 s, above text and music */
+static long long vol_until;
 static long long compose_wake;                     /* when the shown layer next changes, besides the second's tick (lock held) */
 
 static void font_ensure(void)
@@ -747,6 +749,17 @@ void display_music_playing(int source, int on)
     pthread_mutex_unlock(&lock);
 }
 
+
+void display_volume(int level)
+{
+    if (level < 0 || level > 100 || !display_present()) return;
+    long long nowm = mono_ms();
+    pthread_mutex_lock(&lock);
+    vol_valid = 1; vol_level = level; vol_until = nowm + 3000;
+    poke();
+    pthread_mutex_unlock(&lock);
+}
+
 int display_music_title(int source, const char *artist, const char *title)
 {
     if (source != DISPLAY_MUSIC_SENDSPIN && source != DISPLAY_MUSIC_A2DP) return -1;
@@ -830,6 +843,13 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
         countdown(tr->left, dots); kind = 1;
     } else if (held_n && nowm < hold_until) {
         compose_tokens(held, held_n, dots);
+    } else if (vol_valid && nowm < vol_until) {
+        char num[8]; struct display_line line;
+        snprintf(num, sizeof num, "%d", vol_level);
+        memset(canvas, 0, sizeof canvas);
+        if (display_line_build(&font, num, 0, &line) == 0) display_line_draw(&line, 0, canvas);
+        canvas_dots(dots);
+        compose_wake = vol_until;
     } else if (msg.valid && (msg.until == 0 || nowm < msg.until)) {
         struct display_line line;
         if (display_line_build(&font, msg.text, msg.upper, &line) == 0) {
@@ -863,6 +883,7 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
         canvas_dots(dots);
         compose_wake = pause_until;
     } else {
+        if (vol_valid) vol_valid = 0;                        /* the volume's three seconds are over */
         msg.valid = 0;
         if (pause_valid) pause_valid = 0;                    /* the pause mark's two seconds are over */
         held_n = 0;                                          /* the hold is over */

@@ -4332,7 +4332,7 @@ int core_call_volume(int v)
         else if (kinds[VOL_CALLS].linked) { if (v != kind_volume(VOL_CALLS)) core_set_volume(v - kinds[VOL_CALLS].offset); }
         else if (v != kinds[VOL_CALLS].level) {
             kinds[VOL_CALLS].level = v; mix_apply(); volume_led(v, 0);
-            displayd_volume(v);
+            display_volume(v);
             LOGT(LOG_MUSIC, "volume: calls %d\n", v);
             settings_save(); core_settings_changed();
         }
@@ -4387,7 +4387,7 @@ static void level_step(int k, int dir)
     int was = kinds[k].level;
     int v = kinds[k].level = stepped_volume(kinds[k].level, dir);
     mix_apply();
-    if (v != was) displayd_volume(v);
+    if (v != was) display_volume(v);
     volume_led(v, k == VOL_ASSISTANT);
     LOGT(LOG_MUSIC, "volume: %s %d\n", what[k], v);
     settings_save();
@@ -4453,7 +4453,7 @@ void core_speaker(int mode, int pct)
     LOGT(LOG_MUSIC, "volume: %d, mixer at %d (%s)\n", volume, mix, mode == SPEAKER_NONE ? "the Echo's speaker" :
             mode == SPEAKER_ABSOLUTE ? "a Bluetooth speaker sets the volume" : "a Bluetooth speaker, the mixer sets the volume");
     if (volume != was) {
-        displayd_volume(volume);
+        display_volume(volume);
         if (connected && proto->volume_changed) proto->volume_changed(volume);
         music_volume_changed(volume);
     }
@@ -4479,7 +4479,7 @@ void core_set_volume(int v)
     volume = clamp100(v);
     if (!stream_owns_volume() && speaker_mode == SPEAKER_NONE) music_volume_keep();
     mix_apply();
-    if (volume != was) displayd_volume(volume);
+    if (volume != was) display_volume(volume);
     volume_led(volume, 0);
     LOGT(LOG_MUSIC, "volume: %d\n", volume);
     if (connected && proto->volume_changed) proto->volume_changed(volume);
@@ -4720,7 +4720,7 @@ static void volume_sync(void)
         if (main_v != want && stream_owns_volume()) {               /* MainVolume is the volume: the user's wish */
             volume = main_written = main_v;
             LOGT(LOG_MUSIC, "volume: %d (changed outside)\n", volume);
-            displayd_volume(volume);
+            display_volume(volume);
             if (connected && proto->volume_changed) proto->volume_changed(volume);
             music_volume_changed(volume);
         } else if (main_v != want) {                                /* the loudest of three: ours again */

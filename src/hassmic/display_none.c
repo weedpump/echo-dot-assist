@@ -33,3 +33,4 @@ int  display_music_title(int source, const char *artist, const char *title)
     (void)source; (void)artist; (void)title;
     return -1;
 }
+void display_volume(int level) { (void)level; }
