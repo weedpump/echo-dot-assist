@@ -11,6 +11,7 @@
 #include "https.h"
 #include "sntp.h"
 #include "ble.h"
+#include "bleadv.h"
 #include "btout.h"
 #include "micend.h"
 #include "micgain.h"
@@ -88,6 +89,7 @@ static atomic_int bt_note_name;                       /* Bluetooth threads read 
 
 int settings_bluetooth_note_name(void) { return atomic_load(&bt_note_name); }
 static int bt_proxy = 1;                                /* on: what every Echo did before the switch came (issue #152) */
+static int ble_adv;                                     /* off: raw BLE advertising proxy for ha-ble-adv */
 static int light_sensor;                                /* off: auto brightness moved the level in HA's history all day (forum, 2026-10-15) */
 #ifndef WIFI_ROAMING
 #define WIFI_ROAMING 0                  /* the Makefile's: 1 where device.conf has WIFI_SERVICE (root stops wifisvc, roam.sh roams) */
@@ -249,7 +251,7 @@ static int colour_actual(void)
 /* ---------------------------------------------------------------- the table */
 
 enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, DISPLAY_ON, DISPLAY_ADAPTIVE, DISPLAY_LEVEL, DISPLAY_TEXT_TIMEOUT, DISPLAY_CLOCK_24H, DISPLAY_UPPERCASE, DISPLAY_ASSIST_REPLIES, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
-          WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
+          WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BLE_ADV, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
           VOL_EVEN, VOL_STEP, BT_NOTE_NAME,
@@ -389,6 +391,9 @@ static const struct setting table[NSET] = {
      * subscriptions and GATT requests are refused (issue #152).  Disabling the entities in Home Assistant leaves the
      * scanner running: the proxy is no entity.  Phones, the speaker and Improv keep the controller */
     [BT_PROXY]    = { "bluetooth_proxy", "Bluetooth proxy", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
+    /* proto_esphome.c and bleadv.c: raw BLE advertising proxy for Home Assistant's ha-ble-adv integration, compatible
+     * with ESPHome's ble_adv_proxy services and events.  Off by default; separate from the Bluetooth proxy */
+    [BLE_ADV]     = { "ble_adv_proxy", "BLE Advertising Proxy", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [BT_AUDIO]    = { "bluetooth_audio", "Bluetooth audio from phones", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     /* a2dp.c keeps it: phones and other sources paged again after a link loss or a restart, as stock did (issue
      * #324); a choice about how the house's phones behave, so exported */
@@ -499,7 +504,7 @@ static const struct setting table[NSET] = {
 static int present(enum id i)
 {
     switch (i) {
-    case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BT_AUDIO: case BT_RECONNECT: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
+    case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BLE_ADV: case BT_AUDIO: case BT_RECONNECT: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
     case WHISPER: return core_whisper_model();
     case SOUND: return sound_model() != SOUND_NONE;               /* the firmware has one on every model so far */
     case LIGHT_SENSOR: return core_lux() == core_lux();          /* a light sensor: not NAN */
@@ -669,6 +674,7 @@ int settings_get(const struct setting *s)
     case SS_UNPAIRED: return sendspin_unpaired(-1);
     case EQ_BASS: case EQ_MID: case EQ_TREBLE: return core_eq((int)(s - table) - EQ_BASS);
     case BT_PROXY: return bt_proxy;
+    case BLE_ADV: return ble_adv;
     case BT_AUDIO: return bt_audio;
     case BT_RECONNECT: return a2dp_reconnect(-1);
     case BT_NOTE_NAME: return settings_bluetooth_note_name();
@@ -787,6 +793,7 @@ static void put(enum id i, int v)
     case SS_UNPAIRED: sendspin_unpaired(v); break;              /* sendspin.c keeps it */
     case EQ_BASS: case EQ_MID: case EQ_TREBLE: core_set_eq(i - EQ_BASS, v); break;     /* the mixer keeps it */
     case BT_PROXY: bt_proxy = v; break;                    /* the links close (feature): proto_esphome.c ends scan and links */
+    case BLE_ADV: ble_adv = v; if (!v) bleadv_reset(); break;   /* off: queue stopped, filters and events dropped */
     case BT_AUDIO: bt_audio = v; if (!v) a2dp_pair(0); break;                        /* paired phones still connect */
     case BT_RECONNECT: a2dp_reconnect(v); break;
     case BT_NOTE_NAME: atomic_store(&bt_note_name, v); a2dp_name_changed(); break;

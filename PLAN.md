@@ -362,6 +362,21 @@ Run in this order. Each step says what it proves.
       refused, dropped while waiting, a close never confirmed, the controller lost).  `tests/fake_ha_bt_proxy.py`
       holds the order for HA's disconnect, the device's (Disconnection Complete 0x08) and a failed connect (LE
       Connection Complete 0x3e); all three failed with the old order.  Not tried with a lock.
+- [~] BLE Advertising Proxy (2026-12-30): new optional feature `ble_adv_proxy` ("BLE Advertising Proxy", Features, off by
+      default, exported), compatible with Home Assistant's ha-ble-adv and ESPHome's ble_adv_proxy component. `bleadv.c`
+      translates `setup_svc_v0`, `adv_svc` and `adv_svc_v1` (typed ExecuteService arguments: float/int/string/arrays) to
+      `ble_raw_adv()` in ble.c: a bounded queue of raw payloads (1..31 bytes) sent as non-connectable ADV_NONCONN_IND, each
+      with interval 1.6 x duration (at least 0x20, as the ESPHome component), stopped by a controller-thread timer; queue
+      and current packet pause while Improv advertises or a phone is on its GATT server, while A2DP streams and while a
+      proxy connection is being set up; Improv preempts and resumes it.
+      Received advertisements fire `esphome.ble_adv.raw_adv` (`raw` lower-case hex, `orig` upper-case MAC) with prefix
+      duplicate filtering (default 20 s window, sliding expiry), ignored MACs, ignored 16-bit IDs (first non-flag AD
+      element's first two bytes little endian, as ha-ble-adv) and ignored advertisements from adv_svc_v1; minimum received
+      length 5 as the reference. `proto_esphome.c` lists the text sensor `ble_adv_proxy_name` (= node name) and the three
+      services with ESPHome's argument types while the feature is on; scanning also runs for the feature with an
+      actions-subscribed client even when `bluetooth_proxy` is off. `tests/fake_ha_ble_adv.py` (fake controller from
+      fake_improv.py; H4 advertising commands, timing, queue order, filtering, events, feature on/off, coexistence with the
+      proxy); not tried on an Echo or against a live Home Assistant/ha-ble-adv installation.
 - [x] Bluetooth proxy as a feature (issue #152, 2026-11-09): setting `bluetooth_proxy` (Features, on by default, exported).
       Disabling HA's entities left the scanner: HA subscribes to raw advertisements whenever the device info carries
       proxy flags. Off: `proto_esphome.c` `bt_proxy()` leaves fields 11, 15 and 18 out of the device info, refuses

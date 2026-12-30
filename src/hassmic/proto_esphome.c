@@ -31,6 +31,10 @@
  *                    network key, and the HomeassistantActionRequest with which this one hands over its own (arb.c)
  *   bluetooth proxy  LE scanning with raw advertisements, GATT connections to up to 3 devices at a time, pairing (ble.c);
  *                    feature bluetooth_proxy, on by default
+ *   BLE advertising proxy  raw advertisements in both directions for Home Assistant's ha-ble-adv integration, like
+ *                    ESPHome's ble_adv_proxy: the diagnostic text sensor "ble_adv_proxy_name", the services setup_svc_v0,
+ *                    adv_svc and adv_svc_v1, and the event esphome.ble_adv.raw_adv (raw, orig); feature ble_adv_proxy,
+ *                    off by default (bleadv.c, ble_raw_adv in ble.c)
  *   bluetooth speaker  a switch opens the pairing window (a2dp.c).  The other way, playing to a Bluetooth speaker: a
  *              switch searches for one and pairs it, another plays on it, a text sensor says how it is, a number holds its
  *              latency for Sendspin (a2dp.c, btout.c).  A phone connecting is announced by asking Home
@@ -86,6 +90,7 @@
 #include "hfp.h"
 #include "settings.h"
 #include "ble.h"
+#include "bleadv.h"
 #include "ring.h"
 #include "ringlive.h"
 #include "screen.h"
@@ -187,7 +192,9 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
        KEY_DISPLAY_ON, KEY_DISPLAY_ADAPTIVE, KEY_DISPLAY_LEVEL, KEY_DISPLAY_TEXT_TIMEOUT, KEY_DISPLAY_RENDER_TEXT, KEY_DISPLAY_CLOCK_24H,
-       KEY_PRIVACY_ENGAGE, KEY_DISPLAY_UPPERCASE, KEY_DISPLAY_ASSIST_REPLIES, KEY_BT_LEAVE };
+       KEY_PRIVACY_ENGAGE, KEY_DISPLAY_UPPERCASE, KEY_DISPLAY_ASSIST_REPLIES, KEY_BT_LEAVE,
+       /* BLE advertising proxy (ha-ble-adv) */
+       KEY_BLE_ADV_NAME, KEY_BLE_ADV_SETUP, KEY_BLE_ADV_SVC, KEY_BLE_ADV_SVC_V1 };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -654,6 +661,7 @@ static void send_setting(int key)       /* lock held */
         pb_fixed32(&t, 1, key); pb_str(&t, 2, key == KEY_DROPIN_STATE ? dropin_states[st] : peer); send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_LAST_HEARD: case KEY_LAST_REPLY: { PB(t, sizeof last_heard + 16);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, key == KEY_LAST_HEARD ? last_heard : last_reply); send_state(TEXT_SENSOR_STATE, &t); } break;
+    case KEY_BLE_ADV_NAME: { PB(t, 128); pb_fixed32(&t, 1, key); pb_str(&t, 2, node_name()); send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_LIGHT: {                   /* its own buffer: the longer effect names ("Music beat spin") do not fit 48 */
         struct ring_light l; ring_light_get(&l); PB(t, 128);
         pb_fixed32(&t, 1, key);
@@ -926,6 +934,8 @@ static int listed(int key)
     case KEY_WAKE: return settings_on("wake_events");
     case KEY_PLUGIN: return settings_on("plugins");
     case KEY_LAST_HEARD: case KEY_LAST_REPLY: return settings_on("request_text");
+    case KEY_BLE_ADV_NAME: case KEY_BLE_ADV_SETUP: case KEY_BLE_ADV_SVC: case KEY_BLE_ADV_SVC_V1:
+        return ble_present() && settings_on("ble_adv_proxy");
     case KEY_BT_PAIRING: case KEY_BT_LEAVE: return ble_present() && settings_on("bluetooth_audio");
     case KEY_BT_OUT_SEARCH: case KEY_BT_OUT: case KEY_BT_OUT_STATUS: case KEY_BT_OUT_DELAY: return ble_present() && settings_on("bluetooth_speaker");
     case KEY_ARB_PEERS: return arb_running() && settings_on("arbitration");
@@ -1124,6 +1134,33 @@ static void send_setting_entities(void)
           pb_str(&b, 5, "mdi:account-voice"); send_msg(LIST_TEXT_SENSOR, &b); }
         { PB(b, 128); pb_str(&b, 1, "last_reply"); pb_fixed32(&b, 2, KEY_LAST_REPLY); pb_str(&b, 3, "Last reply");
           pb_str(&b, 5, "mdi:message-reply-text"); send_msg(LIST_TEXT_SENSOR, &b); }
+    }
+    /* BLE advertising proxy (bleadv.c): ha-ble-adv finds the adapter by sensor.<device>_ble_adv_proxy_name (its value
+     * is the adapter name: our node name, as ESPHome's App.get_name()), and calls the custom services ESPHome's
+     * ble_adv_proxy registers.  Argument types follow that component: float for times and counts, float array for
+     * ignored_cids, string array for MACs and advertisements. */
+    if (listed(KEY_BLE_ADV_NAME)) {
+        { PB(b, 160); pb_str(&b, 1, "ble_adv_proxy_name"); pb_fixed32(&b, 2, KEY_BLE_ADV_NAME); pb_str(&b, 3, "ble_adv_proxy_name");
+          pb_str(&b, 5, "mdi:bluetooth-connect"); pb_uint(&b, 7, 2); send_msg(LIST_TEXT_SENSOR, &b); }
+        { PB(b, 384); PB(a, 48); pb_str(&b, 1, "setup_svc_v0"); pb_fixed32(&b, 2, KEY_BLE_ADV_SETUP);
+          pb_str(&a, 1, "ignored_duration"); pb_uint(&a, 2, 2); pb_msg(&b, 3, &a);
+          a.n = 0; a.over = 0; pb_str(&a, 1, "ignored_cids"); pb_uint(&a, 2, 6); pb_msg(&b, 3, &a);
+          a.n = 0; a.over = 0; pb_str(&a, 1, "ignored_macs"); pb_uint(&a, 2, 7); pb_msg(&b, 3, &a);
+          pb_str(&b, 5, "BLE advertising proxy: duplicate window, ignored IDs and MACs");
+          send_msg(LIST_SERVICE, &b); }
+        { PB(b, 256); PB(a, 48); pb_str(&b, 1, "adv_svc"); pb_fixed32(&b, 2, KEY_BLE_ADV_SVC);
+          pb_str(&a, 1, "raw"); pb_uint(&a, 2, 3); pb_msg(&b, 3, &a);
+          a.n = 0; a.over = 0; pb_str(&a, 1, "duration"); pb_uint(&a, 2, 2); pb_msg(&b, 3, &a);
+          pb_str(&b, 5, "BLE advertising proxy: advertise a raw packet three times for a third of the duration each");
+          send_msg(LIST_SERVICE, &b); }
+        { PB(b, 448); PB(a, 48); pb_str(&b, 1, "adv_svc_v1"); pb_fixed32(&b, 2, KEY_BLE_ADV_SVC_V1);
+          pb_str(&a, 1, "raw"); pb_uint(&a, 2, 3); pb_msg(&b, 3, &a);
+          a.n = 0; a.over = 0; pb_str(&a, 1, "duration"); pb_uint(&a, 2, 2); pb_msg(&b, 3, &a);
+          a.n = 0; a.over = 0; pb_str(&a, 1, "repeat"); pb_uint(&a, 2, 2); pb_msg(&b, 3, &a);
+          a.n = 0; a.over = 0; pb_str(&a, 1, "ignored_advs"); pb_uint(&a, 2, 7); pb_msg(&b, 3, &a);
+          a.n = 0; a.over = 0; pb_str(&a, 1, "ignored_duration"); pb_uint(&a, 2, 2); pb_msg(&b, 3, &a);
+          pb_str(&b, 5, "BLE advertising proxy: advertise a raw packet repeated, each for duration ms, suppressing ignored_advs while receiving");
+          send_msg(LIST_SERVICE, &b); }
     }
     /* Wi-Fi motion (wifimotion.c): experimental, and the names say so */
     if (listed(KEY_WIFI_MOTION)) {
@@ -1743,7 +1780,19 @@ static int ble_subscribers(void)        /* lock held */
     return n;
 }
 
-static void ble_update(void) { ble_scan(ble_subscribers() > 0, ble_mode == BLE_ACTIVE); }      /* lock held */
+/* lock held: does a client listen to Home Assistant actions (HA's esphome integration does on every connect)?  The
+ * BLE advertising proxy needs the scanner for its received advertisements even when the Bluetooth proxy itself is off. */
+static int ble_adv_actions(void)
+{
+    for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd >= 0 && clients[i].actions) return 1;
+    return 0;
+}
+
+static void ble_update(void)      /* lock held */
+{
+    int scan = ble_subscribers() > 0 || (ble_present() && settings_on("ble_adv_proxy") && ble_adv_actions());
+    ble_scan(scan, ble_mode == BLE_ACTIVE);
+}
 
 static void send_ble(unsigned type, const struct pb *b)                                        /* lock held */
 {
@@ -1860,6 +1909,8 @@ static void on_ble_request(unsigned type, const unsigned char *p, const unsigned
 }
 
 
+static void pb_map(struct pb *b, int f, const char *k, const char *v);     /* below */
+
 static void ble_adverts(const struct ble_adv *a, int n)
 {
     PB(b, BLE_BATCH * 64); PB(one, 64);
@@ -1870,6 +1921,21 @@ static void ble_adverts(const struct ble_adv *a, int n)
     }
     pthread_mutex_lock(&core_lock);
     send_ble(BLE_RAW_ADV, &b);
+    /* ha-ble-adv: the same advertisements as Home Assistant events, filtered as ESPHome's ble_adv_proxy does.  Event
+     * packets carry is_event=1 (HA fires esphome.ble_adv.raw_adv; it needs no "perform actions" permission for events) */
+    if (listed(KEY_BLE_ADV_NAME)) {
+        for (int i = 0; i < n; i++) {
+            char raw[BLEADV_MAX_ADV * 2 + 1], orig[18];
+            if (!bleadv_filter(&a[i], raw, sizeof raw, orig, sizeof orig)) continue;
+            PB(e, 384);
+            pb_str(&e, 1, "esphome.ble_adv.raw_adv");
+            pb_map(&e, 2, "raw", raw);
+            pb_map(&e, 2, "orig", orig);
+            pb_uint(&e, 5, 1);
+            for (int j = 0; j < MAX_CLIENTS; j++)
+                if (clients[j].fd >= 0 && clients[j].actions) send_to(clients[j].fd, HA_ACTION, &e);
+        }
+    }
     pthread_mutex_unlock(&core_lock);
 }
 
@@ -2356,6 +2422,7 @@ static void send_all_settings(void)
         send_setting(KEY_DROPIN_PEER); send_setting(KEY_DROPIN_STATE);
         send_setting(KEY_PHONE_DEVICE); send_setting(KEY_PHONE_CALLER); send_setting(KEY_PHONE_STATE); send_setting(KEY_PHONE_WAITING);
         send_setting(KEY_LAST_HEARD); send_setting(KEY_LAST_REPLY);
+        send_setting(KEY_BLE_ADV_NAME);
         send_setting(KEY_ASSIST_VOLUME); send_setting(KEY_SOUNDS_VOLUME); send_setting(KEY_TIMER_VOLUME); send_setting(KEY_CALL_VOLUME);
         send_light_states();
         plugin_entities_each(plugin_state_all, NULL);
@@ -2386,6 +2453,125 @@ static void ask_time(int c, int force)
     if (!force && time_asked && now_ms() - time_asked < TIME_ASK_MS) return;
     time_asked = now_ms();
     send_msg(GET_TIME_REQ, NULL);
+}
+
+/* ---------------------------------------------------------------- BLE advertising proxy: services (ha-ble-adv) */
+
+/* ExecuteServiceArgument of the three ble_adv_proxy services.  aioesphomeapi sends the arguments in the order the
+ * service was listed, each as the typed field of its declared type (and legacy_int/int_/string arrays from other
+ * clients are accepted too). */
+struct ba_arg {
+    int kind;           /* 0 none, 1 int (or bool/int_), 2 float, 3 string, 4 float array, 5 string array, 6 int array */
+    int32_t int_v;
+    float float_v;
+    char str[96];
+    float floats[BLEADV_MAX_CIDS]; int nfloats;
+    int32_t ints[BLEADV_MAX_CIDS]; int nints;
+    char strs[BLEADV_MAX_STR][96]; int nstrs;
+    int bad;
+};
+
+static void ba_parse(struct ba_arg *m, const struct pbf *g)
+{
+    switch (g->field) {
+    case 1: if (g->wire != 0) { m->bad = 1; break; } if (!m->kind) m->kind = 1; m->int_v = g->v != 0; break;
+    case 2: if (g->wire != 0) { m->bad = 1; break; } if (!m->kind) m->kind = 1; m->int_v = (int32_t)g->v; break;          /* legacy_int */
+    case 3: if (g->wire != 5) { m->bad = 1; break; } if (!m->kind) { uint32_t u = (uint32_t)g->v; memcpy(&m->float_v, &u, 4); m->kind = 2; } break;
+    case 4:
+        if (g->wire != 2) { m->bad = 1; break; }
+        if (!m->kind) m->kind = 3;
+        if (g->data && g->len < sizeof m->str && !memchr(g->data, 0, g->len)) { memcpy(m->str, g->data, g->len); m->str[g->len] = 0; }
+        else m->bad = 1;
+        break;
+    case 5: if (g->wire != 0) { m->bad = 1; break; } if (!m->kind) m->kind = 1; m->int_v = (int32_t)pb_unzig(g->v); break;      /* int_ */
+    case 6: break;                                      /* bool_array: not used by these services */
+    case 7:                                             /* int_array (sint32; packed or unpacked) */
+        if (!m->kind) m->kind = 6;
+        if (m->kind != 6) { m->bad = 1; break; }
+        if (g->wire == 2) {
+            const unsigned char *r = g->data, *re = g->data + g->len; uint64_t v;
+            while (r && r < re && pb_uvarint(&r, re, &v)) {
+                if (m->nints < BLEADV_MAX_CIDS) m->ints[m->nints++] = (int32_t)pb_unzig(v); else m->bad = 1;
+            }
+        } else if (g->wire == 0) {
+            if (m->nints < BLEADV_MAX_CIDS) m->ints[m->nints++] = (int32_t)pb_unzig(g->v); else m->bad = 1;
+        } else m->bad = 1;
+        break;
+    case 8:                                             /* float_array (packed or unpacked) */
+        if (!m->kind) m->kind = 4;
+        if (m->kind != 4) { m->bad = 1; break; }
+        if (g->wire == 2) {
+            for (size_t k = 0; k + 4 <= g->len; k += 4) {
+                float v; memcpy(&v, g->data + k, 4);
+                if (m->nfloats < BLEADV_MAX_CIDS) m->floats[m->nfloats++] = v; else m->bad = 1;
+            }
+            if (g->len % 4) m->bad = 1;
+        } else if (g->wire == 5) {
+            if (m->nfloats < BLEADV_MAX_CIDS) { uint32_t u = (uint32_t)g->v; memcpy(&m->floats[m->nfloats++], &u, 4); } else m->bad = 1;
+        } else m->bad = 1;
+        break;
+    case 9:                                             /* string_array */
+        if (g->wire != 2) { m->bad = 1; break; }
+        if (!m->kind) m->kind = 5;
+        if (m->kind != 5) { m->bad = 1; break; }
+        if (g->data && g->len < sizeof m->strs[0] && !memchr(g->data, 0, g->len)) {
+            if (m->nstrs < BLEADV_MAX_STR) { memcpy(m->strs[m->nstrs], g->data, g->len); m->strs[m->nstrs][g->len] = 0; m->nstrs++; }
+            else m->bad = 1;
+        } else m->bad = 1;
+        break;
+    default: break;
+    }
+}
+
+static int ba_num(const struct ba_arg *a, float *out)
+{
+    if (a->bad) return 0;
+    if (a->kind == 0) { *out = 0; return 1; }           /* protobuf omits a zero float/int field: the default */
+    if (a->kind == 1) { *out = (float)a->int_v; return 1; }
+    if (a->kind == 2) { *out = a->float_v; return 1; }
+    return 0;
+}
+
+/* lock held; key is one of KEY_BLE_ADV_* (already checked as listed) */
+static void on_ble_adv_service(unsigned key, const unsigned char *p, const unsigned char *end)
+{
+    struct ba_arg *args = calloc(6, sizeof *args);
+    if (!args) return;
+    struct pbf f; int argn = 0;
+    while (pb_next(&p, end, &f)) {
+        if (f.field != 2 || f.wire != 2) continue;
+        if (argn >= 6) { argn++; break; }
+        struct ba_arg *a = &args[argn++];
+        const unsigned char *q = f.data, *qend = f.data + f.len; struct pbf g;
+        while (pb_next(&q, qend, &g)) ba_parse(a, &g);
+    }
+    float d = 0, rep = 0, ign = 0;
+    if (key == KEY_BLE_ADV_SETUP) {
+        int ok = argn == 3 && !args[0].bad && !args[1].bad && !args[2].bad && ba_num(&args[0], &d);
+        ok = ok && (args[1].kind == 0 || args[1].kind == 4 || args[1].kind == 6);
+        ok = ok && (args[2].kind == 0 || args[2].kind == 5);
+        float cids[BLEADV_MAX_CIDS]; int nc = 0;
+        if (ok) {
+            if (args[1].kind == 4) { nc = args[1].nfloats; for (int i = 0; i < nc && i < BLEADV_MAX_CIDS; i++) cids[i] = args[1].floats[i]; }
+            else if (args[1].kind == 6) { nc = args[1].nints; for (int i = 0; i < nc && i < BLEADV_MAX_CIDS; i++) cids[i] = (float)args[1].ints[i]; }
+            const char *macs[BLEADV_MAX_STR]; int nm = args[2].nstrs;
+            for (int i = 0; i < nm && i < BLEADV_MAX_STR; i++) macs[i] = args[2].strs[i];
+            bleadv_setup(d, cids, nc, macs, nm);
+        } else fprintf(stderr, "bluetooth: BLE adv setup refused: bad arguments\n");
+    } else if (key == KEY_BLE_ADV_SVC) {
+        int ok = argn == 2 && args[0].kind == 3 && !args[0].bad && ba_num(&args[1], &d);
+        if (ok) bleadv_advertise_v0(args[0].str, d);
+        else fprintf(stderr, "bluetooth: BLE adv service call refused: bad arguments\n");
+    } else if (key == KEY_BLE_ADV_SVC_V1) {
+        int ok = argn == 5 && args[0].kind == 3 && !args[0].bad && ba_num(&args[1], &d) && ba_num(&args[2], &rep)
+                 && (args[3].kind == 0 || args[3].kind == 5) && !args[3].bad && ba_num(&args[4], &ign);
+        if (ok) {
+            const char *igns[BLEADV_MAX_STR]; int ni = args[3].nstrs;
+            for (int i = 0; i < ni && i < BLEADV_MAX_STR; i++) igns[i] = args[3].strs[i];
+            bleadv_advertise(args[0].str, d, rep, igns, ni, ign);
+        } else fprintf(stderr, "bluetooth: BLE adv service call refused: bad arguments\n");
+    }
+    free(args);
 }
 
 static int handle(unsigned type, const unsigned char *p, size_t len)
@@ -2463,7 +2649,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         else if (cmd == UPDATE_CMD_INSTALL && c >= 0 && clients[c].keyed) update_install();
         else if (cmd == UPDATE_CMD_INSTALL) fprintf(stderr, "update: install refused, the request did not come over the keyed connection\n");
     } break;
-    case SUBSCRIBE_HA_ACTIONS: if (c >= 0) clients[c].actions = 1; break;
+    case SUBSCRIBE_HA_ACTIONS: if (c >= 0) { clients[c].actions = 1; ble_update(); } break;
     case SUBSCRIBE_HA_STATES:
         if (c < 0) break;
         clients[c].ha_states = 1;
@@ -2483,6 +2669,14 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         arb_ha_state(ent, st);
     } break;
     case EXECUTE_SERVICE: {
+        unsigned early_key = 0;
+        { const unsigned char *q = p; struct pbf g;
+          while (pb_next(&q, end, &g)) if (g.field == 1) { early_key = (unsigned)g.v; break; } }
+        if (early_key == KEY_BLE_ADV_SETUP || early_key == KEY_BLE_ADV_SVC || early_key == KEY_BLE_ADV_SVC_V1) {
+            if (listed(early_key)) on_ble_adv_service(early_key, p, end);
+            else fprintf(stderr, "bluetooth: BLE adv service call refused, the feature is off\n");
+            break;
+        }
         unsigned key = 0; int argn = 0, nc = 0, na = 0, ints[4] = { 0, 0, 0, 0 }, isstr[4] = { 0, 0, 0, 0 }, badarg[4] = { 0, 0, 0, 0 }; char args[4][256] = { "", "", "", "" }, colors[RING_LEDS_MAX][16];
         struct pbf g; char *lines = NULL; size_t nl = 0;        /* a string array whole, one per line (the live ring's frames) */
         while (pb_next(&p, end, &f)) {

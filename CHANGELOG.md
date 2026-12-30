@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — BLE Advertising Proxy
+
+- **New feature: BLE Advertising Proxy** (settings page, Features, off by default), compatible with Home Assistant's
+  [ha-ble-adv](https://github.com/NicoIIT/ha-ble-adv) integration: the Echo sends and receives raw Bluetooth
+  advertisements like an ESPHome device with its `ble_adv_proxy` component. ha-ble-adv finds it by itself and can
+  control lights, fans and remotes that use Bluetooth advertising (FanLamp-compatible ones, for example); the lamp
+  protocols stay in ha-ble-adv. The Bluetooth proxy, connected devices, Bluetooth audio, Assist, Music Assistant and
+  updates keep working, and the new feature also works while the Bluetooth proxy is switched off.
+
 ## 2026-12-27 — The Echo Dot 5 with clock: the matrix display
 
 - **New model: the Echo Dot 5 with clock** (codenamed `cheesecake`, Fire OS 6.5.7.5 / 8349). The 5 × 21 dot matrix

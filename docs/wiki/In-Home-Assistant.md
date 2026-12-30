@@ -15,6 +15,7 @@ show up or stops answering, see [Home Assistant connection](Home-Assistant-conne
 - [The encryption key](#the-encryption-key)
 - [Time and time zone](#time-and-time-zone)
 - [Bluetooth proxy](#bluetooth-proxy)
+- [BLE advertising proxy](#ble-advertising-proxy)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## What is always there
@@ -77,6 +78,7 @@ A feature only shows on Echos that can do it: the table says which.
 | **Ambient temperature** (Echo 4, Echo Dot 5) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
 | **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
 | **Bluetooth proxy** | on | No entities: Home Assistant's Bluetooth scanner for this Echo. See [below](#bluetooth-proxy). |
+| **BLE Advertising Proxy** | off | "ble_adv_proxy_name", the actions `setup_svc_v0`, `adv_svc` and `adv_svc_v1`, and raw advertisement events for [ha-ble-adv](https://github.com/NicoIIT/ha-ble-adv). See [below](#ble-advertising-proxy). |
 | **Bluetooth audio from phones** (Music & Bluetooth page) | on | "Bluetooth pairing" and the button "Disconnect phones". See [Music from a phone](Music-from-a-phone.md). |
 | **Play on a Bluetooth speaker** (Music & Bluetooth page) | off | "Bluetooth speaker search", "Play on Bluetooth speaker", "Bluetooth speaker", "Bluetooth speaker delay". See [Bluetooth speaker](Bluetooth-speaker.md). |
 | **Drop In** | on | "Drop In", "Drop In with", "End Drop In", "Drop In result", and the action `drop_in`. See [Drop In](Drop-In.md#in-home-assistant). |
@@ -243,6 +245,28 @@ and the advertisements keep coming.
 
 With the proxy off, these keep working: Bluetooth audio from phones, the [Bluetooth speaker](Bluetooth-speaker.md),
 and [setting up from a phone](Setting-up-from-a-phone.md).
+
+## BLE advertising proxy
+
+**Features › BLE Advertising Proxy**, off by default, makes the Echo a Bluetooth advertising proxy in both directions
+for [ha-ble-adv](https://github.com/NicoIIT/ha-ble-adv), compatible with ESPHome's
+[ble_adv_proxy](https://github.com/NicoIIT/esphome-ble_adv_proxy) component. ha-ble-adv controls lights, fans and
+remotes that use Bluetooth advertising (FanLamp-compatible ones, for instance) and handles their protocol itself; the
+Echo only sends and receives raw advertisements.
+
+The Echo then provides what ESPHome's `ble_adv_proxy` does, so ha-ble-adv discovers and uses it without changes:
+
+- the text sensor **ble_adv_proxy_name**, whose value is the Echo's node name;
+- the actions `setup_svc_v0`, `adv_svc` and `adv_svc_v1` (ignored duration, IDs, MACs and advertisements; raw packet,
+  duration and repeats);
+- the event `esphome.ble_adv.raw_adv` with `raw` and `orig` for received advertisements, with duplicate filtering
+  and the ignored MACs, IDs and advertisements.
+
+Advertisements are sent as non-connectable packets (up to 31 bytes), one after another, each for its duration and
+repeated as asked, and stop by themselves. While the Echo advertises for [setting up from a phone](Setting-up-from-a-phone.md)
+or a phone is connected to it for that, sending pauses and resumes afterwards. The Bluetooth proxy, GATT connections,
+Bluetooth audio, Assist, Music Assistant and updates keep working; the BLE advertising proxy also works while
+**Features › Bluetooth proxy** is switched off.
 
 ## When something goes wrong
 
