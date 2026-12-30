@@ -1,3 +1,13 @@
+> [!IMPORTANT]
+> **On the build after the switch to the daemon's own clock driver, this page describes the earlier DisplayD-based
+> matrix build.** Hassmic now draws the clock display itself (`display.c`, the same driver upstream uses): the clock,
+> timers, brightness, automatic brightness, 12-hour clock and the `clock_show` action are described in
+> [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display). The **Matrix display** and **Matrix text** cards,
+> the matrix text entity and action, the music titles, the uppercase option and the Assist replies on this page are
+> kept in Hassmic and are being ported onto that driver; they are not active in this build. Existing values carry over:
+> on and off, brightness, adaptive brightness and the 24-hour clock go to the clock's settings of the same name, the
+> other settings stay saved.
+
 # Matrix display
 
 The **Echo Dot 5 with clock** (codenamed `cheesecake`) has a 5 × 21 dot matrix behind its clock. With this project's

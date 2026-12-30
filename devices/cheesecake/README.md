@@ -1,67 +1,86 @@
 # Echo Dot 5th gen with clock, 2022 (`cheesecake`)
 
-Model **C4E8S3**, the Echo Dot (5th Generation) with a clock: Amazon product `cheesecake`, board `AEOCZ`,
-MediaTek MT8519. The 5 × 21 dot matrix behind the clock shows the clock, a running timer, the volume and the
-current music title, and, if you like, what Assist answers — [the matrix display](../../docs/wiki/Matrix-display.md)
-in the wiki has what it shows and its settings.
+Model C4E8S3 (`AEOCZ`), MediaTek MT8519, Fire OS 6.5.7.5 (`NS6575`/8349), `ro.product.device` = `cheesecake`.
+This fork's port is pinned to **Fire OS 8349** (`update-kindle-cheesecake-NS6575_user_8349_0013323246980.bin`); the
+upstream profile is 8888 (`NS65751`) and differs only in the firmware pin, the `PuffinApp` hash and the kernel's
+`CONFIG_LOCALVERSION` (see "Reference: the profile" below).
 
-This port is pinned to **Fire OS 6.5.7.5 / build 8349**
-(`update-kindle-cheesecake-NS6575_user_8349_0013323246980.bin`). It keeps Amazon's own display service, **DisplayD**,
-so the clock, its brightness and its animations stay the Echo's; Hassmic only hands DisplayD text to render.
+It is installed the way the [Echo Dot 5](../cannoli/README.md) is: you solder three wires and run gamer-firebreak
+([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)),
+which builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a file of about
+7 MB from this fork's releases. What it installs is **rooted stock Fire OS with TWRP and this port on it**:
+gamer-firebreak makes the rooted system image on your computer from Amazon's stock one and bakes the layer in. Without
+`--overlay` the Dot is plain rooted stock. The commands are on this page to run by hand, or the
+[guided setup](#the-guided-setup) runs them with you.
 
-There is no guided setup: the port goes on through **gamer-firebreak**, as the Echo Dot 5's does, as a **layer** baked
-into a rooted stock image. Nothing is compiled on your computer.
-
-> [!IMPORTANT]
-> **Status of this route.** gamer-firebreak's Cheesecake unlock has run once, on one Echo, on 8349, on 2026-12-16;
-> `firebreak unlock --check` and this port's runtime — the matrix display, clock, timer, music titles and Assist
-> replies — have run on hardware here as well. The layer route *with this port* and `firebreak stock` have not yet run
-> on a Cheesecake (see [what has run](#what-has-run)). Treat your first layer run as a test on an Echo whose data is
-> nothing to you.
-
-- [Read this first](#read-this-first)
-- [What you need](#what-you-need)
-- [Install](#install)
-- [Do I have to restore stock 8349 first?](#do-i-have-to-restore-stock-8349-first)
-- [After the first boot](#after-the-first-boot)
-- [Updating an existing installation](#updating-an-existing-installation)
-- [Recovery](#recovery)
-- [Reference (developers)](#reference-developers)
+- **Platform**: the Echo Dot 5's: the same chip, kernel (5.4.86), microphones, amplifier, light ring, light sensor and NAND
+  storage, and the same boot chain. `scripts/otatool.py`'s remount path does not apply.
+- **Clock display**: 107 dots behind the front fabric, on three LED driver chips. Amazon builds this Echo with one of
+  three kinds of them (TI LP5036, ISSI IS31FL3246 or Awinic AW21036); the port finds which, as stock does. It has
+  only been tried on the AW21036 ([more](#reference-the-clock-display)). Hassmic draws the display itself
+  ([`display.c`](../../src/hassmic/display.c)); what this fork's earlier DisplayD backend added beyond that is listed
+  under "Reference: the fork's display features" and is not active in this build.
+- **USB**: no connector. It comes out on the 3×3 matrix of gold test pads in a recess behind the base's rubber foot,
+  and one of the nine carries 12 V: wired up in [the first step](#1-open-the-dot-and-wire-usb) below.
 
 ## Read this first
 
-- **This is only the Echo Dot 5th gen with clock, C4E8S3.** The Echo Dot 5th gen without the clock (C2N6L4,
-  [`cannoli`](../cannoli/README.md)) and the Dot 3rd gen with clock (36EBT3) are different models, and neither takes
-  this port's files.
-- **The port is made for Fire OS 8349.** The release's layer names that build, and gamer-firebreak puts the build a layer
-  names on the Echo before it bakes the layer in, whatever the Echo held — so a unit on another listed build comes out
-  on 8349. Keep the Echo **off Wi-Fi and out of the Alexa app** until it is rooted, so an Amazon update cannot move it
-  off a build this route knows.
-- **This is gamer-firebreak's route, run once so far.** `--check` has run here since; `firebreak stock`, a layer and a
-  second unit have not run on a Cheesecake. Its [official Cheesecake guide][firebreak-guide] is the authority for the
-  unlock itself, the boot chain and every case this page only names.
-- **Never connect +5 V to the test pads.** The Echo keeps running on its own 15 V adapter; the USB wires carry data
-  and ground only.
-- **Keep the wires soldered.** They are the only way back in if both system slots are ever broken. gamer-firebreak
-  also keeps a backup of both slots and the boot metadata on the PC, under `~/.local/share/firebreak-backups/` on
-  Linux and macOS.
-- **Do not use TWRP's generic wipe, format or ZIP-install menus** on this Echo's storage; only the commands this route
-  uses have been looked at.
-- **Only one Cheesecake has been opened so far.** Its USB pads were where the Echo Dot 5's are, and its route ran
-  over them. Check yours against the USB connector with a meter before soldering.
+- **Pad 6 of the USB pads, right of the centre, carries 12 V.** Tape over it before you solder anything
+  ([step 1](#1-open-the-dot-and-wire-usb)). On a USB wire it can damage the Dot and the computer.
+- **The port is made for Fire OS 8349.** The release's layer names that build from the bundle's `device.conf`
+  `FIRMWARE_FILE`, and gamer-firebreak puts the build a layer names on the Echo before it bakes the layer in, whatever
+  the Echo held — so a unit on another listed build comes out on 8349. Keep the Echo **off Wi-Fi and out of the Alexa
+  app** until it is rooted, so an Amazon update cannot move it off a build this route knows.
+- **gamer-firebreak's route has run on a few of these Dots, in parts and in several versions**, by their owners'
+  reports: the unlock on a Dot on firmware 8349 from a Mac; back to stock 8888 and then the unlock with a layer from
+  Windows ([gamer-firebreak #12][gf12]); the upgrade of older firmware and then the unlock from a Mac (there too).
+  Nobody has reported a run from Linux, or all of it with today's gamer-firebreak ([its own list][firebreak-guide]).
+  Keep the wires on and expect to run a command again. Read gamer-firebreak's own guide before you start, and where it
+  and this page disagree, believe gamer-firebreak.
+- **Take this model's layer, not the Dot 5's.** gamer-firebreak cannot tell them apart and would take either.
+- **Never let the Echo update.** Every unlock uses a hole in Amazon's software, and updates close such holes. Do not set
+  it up with the Alexa app, and keep it off Wi-Fi until the install is done.
+- **Never connect +5 V to the test pads.** The Dot keeps running on its own power adapter; the USB wires carry data and
+  ground only.
+- **Do not use TWRP's generic wipe, format or ZIP-install menus** on this Dot's NAND: only the commands this route uses.
+- **Keep the wires soldered.** They are the only way back if both system slots are ever broken
+  ([why](../cannoli/README.md#reference-the-boot-chain-and-the-unlock)). gamer-firebreak also keeps a backup of slot A,
+  slot B and the boot metadata on the PC, under `~/.local/share/firebreak-backups/` on Linux and macOS.
+- A Dot that still holds its 2022 launch firmware needs one **one-way step** during the install: gamer-firebreak upgrades the
+  firmware of its small processors, which can burn an anti-rollback fuse that never comes back. It asks first
+  ([details](#a-dot-on-its-launch-firmware)).
+
+## The guided setup
+
+`scripts/setup.sh cheesecake`, on Linux, goes through this page with you: it installs gamer-firebreak and its USB rules,
+takes the newest release's layer or builds one from your checkout, shows the wiring, tries the wires without writing
+anything (`unlock --check`), runs gamer-firebreak (which asks its own questions, as [below](#3-unlock-and-install)), then
+puts the Dot on your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped and run
+again at any point, and `--dry-run` shows the steps without doing any.
+
+**It has not run on a real Dot with clock yet**, and neither has gamer-firebreak's `--check` on this model. Nobody has
+reported this Dot rooted from Linux either, only from a Mac and from Windows. If the wires
+are right and only that step fails, skip it: the unlock asks the Dot the same before it writes anything. Read this page
+first, and [report](https://github.com/weedpump/echo-dot-assist/issues) what the setup did. On a Mac and on Windows,
+gamer-firebreak is run by hand.
 
 ## What you need
 
 Besides the [general requirements](../../README.md#requirements) of the project:
 
-- A T8 Torx screwdriver, a fine-tip soldering iron, flux, thin wire (26–30 AWG), and a USB cable to sacrifice or a
-  USB breakout board — only its data and ground wires are used
-- `adb`/`fastboot` (platform-tools), `uv`, and Python 3.12+; a Linux, macOS or Windows host
-- A checkout of [gamer-firebreak][gamer-firebreak] — the `firebreak` on PyPI has no Cheesecake, whatever its
-  "outdated" notice says
-- This port's **layer**, `hassmic-cheesecake-overlay.zip`, from this fork's [releases][releases]
+- A T6 Torx screwdriver, a fine-tip soldering iron, flux, thin wire (26–30 AWG), heat-proof tape for the 12 V pad, a
+  multimeter, and a USB cable to sacrifice or a USB breakout board: only its data and ground wires are used
+- `adb`/`fastboot` (platform-tools), `uv`, and Python 3.12+; a Linux host, a Mac, or Windows with gamer-firebreak run
+  natively ([gamer-firebreak's guide][firebreak-guide] has the drivers it needs). On Windows, switch off Git's change of
+  line endings before you clone: `git config --global core.autocrlf false`
+
+This repository is only needed for a layer or updates of your own. Commands here that start with `cd ../echo-dot-assist`
+or `cd ../gamer-firebreak` assume the two checkouts beside each other.
 
 ### gamer-firebreak
+
+gamer-firebreak runs from its checkout: the official `firebreak` on PyPI has no cheesecake, whatever its "outdated"
+notice says. Set it up once:
 
 ```sh
 git clone https://github.com/Gamer92000/gamer-firebreak
@@ -69,56 +88,54 @@ cd gamer-firebreak
 uv sync
 ```
 
-On Linux, one udev rule lets firebreak reach the Echo's bootloader over USB, and your account needs the groups that
-use it:
+On Linux, let your account reach the Echo over USB:
 
 ```sh
 sudo groupadd -f plugdev
-sudo install -m 644 contrib/73-cheesecake.rules /etc/udev/rules.d/73-cheesecake.rules
+sudo install -m 644 contrib/73-cheesecake.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 sudo usermod -aG plugdev,dialout "$USER"
 ```
 
-Log out and back in. A local desktop session needs neither step in practice (`uaccess` in the rule covers it); they
-matter over SSH. macOS needs no rule. On Windows, run `uv run firebreak` natively rather than in WSL, add Amazon's
-vendor id `0x1949` to `%USERPROFILE%\.android\adb_usb.ini`, and give fastboot Android's bootloader driver — the
-[official guide][firebreak-guide] has the details.
+Log out and back in if your account was added to either group. A Mac needs no rule and no driver.
 
 ### The layer
 
-This fork's releases carry, beside each model's bundle, `hassmic-cheesecake-overlay.zip`: this port in the form
-gamer-firebreak bakes into the system image, a file of a few megabytes. Take it from the newest release of **this
-fork**:
+This port's **layer** is the file `hassmic-cheesecake-overlay.zip`, in the releases of this fork beside
+`hassmic-cheesecake.bundle`. It is this port as gamer-firebreak installs it: everything an update of this port would put
+on the Dot, in the form gamer-firebreak bakes into the system image while it makes it. Take it from the newest release,
+beta or not:
 
 ```sh
 curl -fsS "https://api.github.com/repos/weedpump/echo-dot-assist/releases?per_page=1" |
-python3 -c 'import json, sys; r = json.load(sys.stdin)
-a = [a for a in r[0]["assets"] if a["name"] == "hassmic-cheesecake-overlay.zip"] if r else []
-sys.exit("no release carries hassmic-cheesecake-overlay.zip yet: see the releases page") if not a else print(a[0]["browser_download_url"])' |
+python3 -c 'import json, sys; a = [a for a in json.load(sys.stdin)[0]["assets"] if a["name"] == "hassmic-cheesecake-overlay.zip"]
+sys.exit("the newest release carries no layer yet: see the releases page") if not a else print(a[0]["browser_download_url"])' |
 xargs curl -LO
 ```
 
-By hand it is the top release on the [releases page][releases]. Download it anywhere and note where: [step 5](#5-unlock-and-install-with-the-layer)
-takes its path. Leave the file as it is.
-
-> [!CAUTION]
-> **Only this fork's `hassmic-cheesecake-overlay.zip` fits this port.** A layer's manifest names a Fire OS build, not
-> an Echo, so gamer-firebreak would also accept a Dot 5's or Dot 4's layer made for 8349 — and bake another model's
-> binaries onto your clock Dot. Do not rename another model's layer or take it from another repository.
+GitHub lists the newest release first, betas included; by hand, it is the top one on the [releases page][releases].
+Note where you put it: [step 3 of the install](#3-unlock-and-install) takes its path. Leave the file as it is:
+gamer-firebreak reads it the moment the command starts, and stops before the Echo is touched if it is missing or is not
+a layer.
 
 ## Install
 
-### 1. Open the Echo and solder USB
+### 1. Open the Dot and wire USB
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../../docs/img/cannoli-pads-dark.svg">
-  <img src="../../docs/img/cannoli-pads-light.svg" alt="Wiring diagram, the board as printed with FLEX SIDE at the top: the 3×3 test-pad matrix in a silkscreen outline between the two large gold screw holes, a round pad above it. GND on the centre pad (cross-hatched, as the pad right of it); D− straight below GND, D+ the corner pad left of D−. The three pads are coloured as the USB wires they take; the +5 V wire stays unconnected.">
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/img/cheesecake-pads-dark.svg">
+  <img src="../../docs/img/cheesecake-pads-light.svg" alt="Wiring diagram, the board as printed with FLEX SIDE at the top: nine gold pads in three rows of three, in a printed outline between the two large gold screw holes, a round pad just above it. GND on the centre pad, D− on the pad straight below it, D+ on the corner pad left of D−. The pad right of the centre is ringed in red: it carries 12 V, no wire goes there, tape over it before soldering. The USB cable's +5 V wire stays unconnected.">
 </picture>
 
-The diagram is the Echo Dot 5's board, whose pads the one Cheesecake opened so far matched. Peel the rubber
-foot off the base; the 3 × 3 matrix of gold test pads sits in a recess right behind it. Undo the four
-T8 Torx screws underneath for good access to the board. Hold the board as the diagram draws it — `FLEX SIDE` printed
-at the top, the matrix between the two large gold screw holes — and solder three wires:
+Unplug the Dot's power cable first, and leave it out while the board is open. Peel the rubber foot off the base and undo
+the four T6 Torx screws. The USB pads are in the recess behind the foot: nine gold pads, three by three, in a printed
+outline between the two large gold screw holes, with a single round pad just above them. Hold the board as the diagram
+draws it, with `FLEX SIDE` printed at the top: upside down the pads look much the same, and the 12 V pad is on the other
+side. If you do not find those marks, stop and ask, with a photo.
+
+With a multimeter, before anything else: the centre pad is connected to the metal shield; the pad right of the centre,
+the pad straight below the centre and the bottom left corner pad are not. Anything else: stop, these are not the pads.
+Tape over the pad right of the centre (12 V) and the one left of the centre before you solder.
 
 | Pad | Where | USB wire |
 |---|---|---|
@@ -126,195 +143,259 @@ at the top, the matrix between the two large gold screw holes — and solder thr
 | D− | straight below GND | white |
 | D+ | corner pad left of D− | green |
 
-**Check the three pads against the USB connector's own ground and data lines with a meter before soldering** — a pad
-carrying another voltage can damage the Echo or the computer. Leave the cable's +5 V (red) wire unconnected and
-insulated, insulate the joints, route the wires out through the recess, and put the screws and the foot back. The
-[official guide][firebreak-guide] shows the same pads and says what it measured.
+With the multimeter again, before any power: each wire is connected to its own contact of the USB plug, and none of the
+three to another or to the 12 V pad (lift a corner of its tape for this, and press it back down).
 
-### 2. Prepare the host
+Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto the Dot's
+metal shield instead.
 
-Do the [gamer-firebreak setup](#gamer-firebreak) above: checkout, `uv sync`, and on Linux the udev rule and groups.
-Keep the checkout open — every command below runs inside it. Do not let the Echo go on Wi-Fi yet.
+Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints, route the wires out through the
+recess, put the screws back in, stick the foot loosely back on, and plug the USB end into the PC.
 
-### 3. Download the layer
+### 2. Connect the Dot
 
-Download `hassmic-cheesecake-overlay.zip` from this fork's [releases][releases] as [above](#the-layer). Note its
-path. gamer-firebreak reads it the moment the command starts, and stops before the Echo is touched if it is missing
-or is not a layer it can read.
+Plug the USB cable into the PC. Leave the Dot's own power cable out: the next step says when it goes in. If another device is on adb (a phone counts), unplug it for the install, or set
+`ANDROID_SERIAL` to the Dot's.
 
-### 4. Check the connection (writes nothing)
+### 3. Unlock and install
 
-With the Echo powered from its own adapter and USB connected to the computer:
-
-```sh
-uv run firebreak unlock --device cheesecake --check
-```
-
-This does everything `unlock` does before its first write, and nothing more: it reads the access loader out of
-Amazon's OTA, asks for the Echo's power to be cut and connected again, sends the loader into the bootloader's RAM,
-reads what the loader reports — including slot B's partition sizes — and sends it `reboot`. **Nothing is written to
-either slot.** If the loader does not leave USB, unplug and replug the Echo's power: it starts as before.
-
-`--check` has run successfully on the test Echo; on yours it is the first test of your wiring and host setup.
-
-### 5. Unlock and install with the layer
+The Dot keeps two system slots: A runs Fire OS, B holds the recovery this install puts there. In the gamer-firebreak
+checkout, with the path of the layer from [The layer](#the-layer):
 
 ```sh
+cd gamer-firebreak
 uv run firebreak unlock --device cheesecake --overlay ~/Downloads/hassmic-cheesecake-overlay.zip
 ```
 
-Nothing needs to be plugged into the Echo yet. gamer-firebreak has checked the layer and Amazon's OTA, and asks
-before the first write (`install TWRP in slot B, then replace slot A with rooted Fire OS`); answer `yes`. What
-happens, in order:
+What you do, and what it does, in order. It is the Dot 5's sequence; where gamer-firebreak's words differ from these,
+believe them:
 
-1. **Power cycles, as it asks.** Each time the bootloader answers on USB for under a second after power-on, so cut the
-   Echo's power when asked, wait, press Enter, and reconnect the power when it says so. It listens a few times before
-   giving up; a cycle that misses is repeated, not fatal.
-2. **TWRP to slot B, then the backup.** It writes the recovery and the loader that starts it, restarts into TWRP, and
-   backs up slot A, slot B and the boot metadata to the PC.
-3. **The rooted image, built on the computer.** It reads stock 8349 out of Amazon's OTA, makes the rooted system image
-   with gamer-firebreak's edits and **this port's layer baked in**, patches the SELinux policy in recovery's memory,
-   and has the Echo's own kernel read every changed file back before anything is written.
-4. **The writes, each read back and compared.** The system image, the stock boot image and the rooted bootloader go to
-   slot A, then slot A is selected.
-5. **The first boot.** gamer-firebreak waits for the new system's adb, for up to ten minutes: a first boot after a new
-   image is slow. When adb answers it checks the Echo and says it is rooted.
+1. **The questions.** gamer-firebreak checks the layer and Amazon's pinned update, and asks before the first write.
+   It also asks about the build it roots, which it does until it knows that build restored and unlocked on this model.
+   Answer `yes`.
+2. **The first power cycle.** When it asks for the Echo's power to be cut, unplug the Dot's power cable, wait 5 s and
+   press Enter; when it asks for the power again, plug it back in. The boot loader answers on USB for under a second
+   after power-on, so it only works in that order; if it says *did not answer*, cut the power and connect it again.
+   Then it writes TWRP to slot B.
+3. **The second power cycle**, the same way: it selects slot B, and the Dot restarts into TWRP. The clock stays dark in
+   TWRP. The light ring should fill in orange once TWRP is up, which has not been seen on this model yet; a ring that
+   keeps turning instead is no sign of a failure. On a Dot with older
+   low-level firmware it asks one question more here, the one-way upgrade ([details](#a-dot-on-its-launch-firmware)).
+4. **The backup and the image.** It backs up slot A, slot B and the boot metadata to the PC, patches the SELinux policy
+   in the recovery's memory, and builds the rooted system image **on the computer**: Amazon's stock 8349 image with
+   gamer-firebreak's edits and this port's files and policy rules from the layer baked in. The Dot's own kernel reads
+   every file it changed back before anything is written.
+5. **The writes.** The image, the stock boot image and the rooted boot loader go to slot A, each read back and compared. Where the
+   Dot's own boot loader differs from the update's, it asks before it writes that too.
+6. **The third power cycle**, the same way: it selects slot A, and the Dot reboots into the new system. gamer-firebreak
+   waits for its adb, for up to ten minutes; a first boot after a new image is slow. When adb answers it checks the Dot
+   and says it is rooted.
 
-`--force` skips the questions. With another adb device plugged in, name this Echo with `ANDROID_SERIAL`. The result is
-**rooted stock Fire OS 8349 with TWRP in slot B and this port in `/system/hassmic`** — nothing of Amazon's Alexa client
-runs, and the Echo starts no updater service.
+The Dot then runs this port on rooted stock Fire OS 8349 with TWRP in slot B. No button is pressed at any point:
+gamer-firebreak catches the boot loader in the second after power-on. A run that stops is resumed by running the same
+command again; it carries on from wherever the Dot is.
 
-A run that stops is finished by running the same command again, with the same layer: gamer-firebreak looks at what the
-Echo is doing and carries on.
-
-## Do I have to restore stock 8349 first?
+### Do I have to restore stock 8349 first?
 
 Usually **no**. The release's layer names 8349, and `unlock` puts the build a layer names on the Echo before it bakes
 the layer in, whatever the Echo held:
 
 | The Echo is on | What to do |
 |---|---|
-| 8349 (Fire OS 6.5.7.5) | Nothing before the install. Go on with [step 4](#4-check-the-connection-writes-nothing). |
+| 8349 (Fire OS 6.5.7.5) | Nothing before the install. Go on with [step 3](#3-unlock-and-install). |
 | Another listed build: 8888, 8344, 8338, 8149 or 6562 | Nothing before the install: the layer names 8349, and `unlock` installs it first. |
 | The 2022 launch firmware (`NS6555`/4302N) or firmware no listed build ships | Nothing before the install, but firebreak first asks about a one-way upgrade of nine volumes (the eFuse commit an Amazon update would make), then goes on. Treat it as the riskier first run. |
 | A half-written slot A, an unknown build, or a run that stopped without a usable backup | Restore stock first, or when firebreak tells you to: `uv run firebreak stock --device cheesecake 8349` |
 | Stock again, permanently | Restore stock: `uv run firebreak stock --device cheesecake 8349` (or without the build for 8888) |
 
 `firebreak stock --device cheesecake 8349` puts stock 8349's system and boot image back on both slots, its U-Boot where
-the Echo's differs, and its TEE, SCP and MCU firmware where the Echo's differ, each read back and compared, and selects
-slot A. Userdata is not touched. `stock` has not yet run on a Cheesecake, and its write of the bootloader or a firmware
-volume may be one-way — [the official guide][firebreak-guide] says when it asks. Do not run it "just in case": on a unit already on a listed build it only costs time, and on this
-route the layer installs 8349 by itself.
+the Echo's differs, its TEE, SCP and MCU firmware where the Echo's differ, each read back and compared, and selects
+slot A. Userdata is not touched. `stock` has not yet run on a Cheesecake here, and its write of the bootloader or a
+firmware volume may be one-way — the [official guide][firebreak-guide] says when it asks. Do not run it "just in case":
+on a unit already on a listed build it only costs time, and on this route the layer installs 8349 by itself.
 
-## After the first boot
+## How the layer works
 
-- **It is slow once.** The first boot after a new image can take minutes; gamer-firebreak waits up to ten for adb and
-  says to power-cycle if nothing comes. After that the Echo starts in seconds.
-- **Wi-Fi.** The Echo is not set up yet: it shows Amazon's orange setup spinner and offers Bluetooth setup. Set it up
-  the way the wiki's [install and setup](../../docs/wiki/Install-and-setup.md) and
-  [setting up from a phone](../../docs/wiki/Setting-up-from-a-phone.md) pages say — the guided PC setup does not cover
-  this model. Keep it off Amazon's Alexa app.
-- **Home Assistant.** Once the Echo has a network, Home Assistant finds it by ESPHome discovery (mDNS); accept it. If
-  it does not appear, add it by address, port 26053. After it is adopted the orange spinner stops. The settings page
-  address is the "Web UI address" diagnostic entity in Home Assistant.
-- **The matrix.** The clock shows as soon as the port runs. The **Lights** page of the settings page has the
-  **Matrix display** and **Matrix text** cards; [the matrix display](../../docs/wiki/Matrix-display.md) explains the
-  switches, music titles, the uppercase setting and the Assist replies, with the parsing limits.
-- **Signed updates.** Pick a channel under **System › Online updates** on the settings page (release or beta); Home
-  Assistant then offers the Echo's firmware update entity, and an update installs only if it is signed with this fork's
-  release key.
+This model's `device.conf` selects `INSTALL=cheesecake-ubi`: `/system` is a read-only SquashFS image and
+`scripts/install-system.sh`, the installer other models use, refuses this device, so the port goes into the image while
+it is made. The layer is the port's own update bundle (every file of it under `/system/hassmic`, plus `update.pub`,
+`VERSION`, and `hassmic.rc` as `/init.hassmic.rc`) and the SELinux chain: this model's
+[`sepolicy.rules`](sepolicy.rules) and hassmic's own, with the mirror script's rules after each.
+`scripts/overlay.py` packs it; it takes the model from the bundle's `device.conf` (`PRODUCT=cheesecake`, `LAYER=1`) and
+the Fire OS build the layer names from its `FIRMWARE_FILE`, 8349. gamer-firebreak puts that build on the Dot before it
+bakes the layer in, whatever the Dot held.
 
-## Updating an existing installation
+**The update key.** The released layer carries the release key's public half, the key `hassmic-cheesecake.bundle` is
+signed with: updates from a channel work on every Dot, and a pushed bundle has to be signed with the release key. In
+this fork that is the fork's own release key (`secrets/release.pub`, named by `secrets/fork.conf`). A bundle of your
+own, signed with your `secrets/update.key`, gives a layer with your `secrets/update.pub` in it:
 
-**Do not run firebreak again to update.** Firebreak is the first-time rooting and installation path; it would root the
-Echo again.
+```sh
+cd ../echo-dot-assist
+[ -f secrets/update.pub ] || python3 scripts/otatool.py keygen secrets/update.key secrets/update.pub
+DEVICE=cheesecake STUBS=1 make all
+DEVICE=cheesecake scripts/bundle.sh secrets/update.key "$(DEVICE=cheesecake make -s version)"
+scripts/overlay.py pack build/cheesecake/hassmic.bundle hassmic-cheesecake-mine.zip
+```
 
-Updates go over Wi-Fi and are signed:
+**What a layer may do.** gamer-firebreak bakes what the manifest names into the image and runs a mirror script on the
+computer it runs on. Take a layer from a release you trust, as you take the bundle.
 
-- **Online:** on the settings page, **System › Online updates** to release or beta, then Home Assistant's firmware
-  update entity (or the same check from the page). A published release carries every model's bundle; the Echo downloads
-  the one for `cheesecake`.
-- **Pushed:** from a checkout of this fork, `DEVICE=cheesecake scripts/ota-push.sh <echo-ip>`. The Echo checks it
-  against its `update.pub`, which the layer put in the system image — the public half of the release key the published
-  bundles are signed with (a build signed with a key of your own needs a layer of your own; the README's
-  [updating section](../../README.md#updating) has it).
+## After the install
+
+The Echo boots into this port on rooted stock Fire OS 8349: Amazon's system apart from root adb over USB, no updates, and
+`/system/hassmic` holding the port. Put the Dot on your Wi-Fi [from your phone](../../docs/wiki/Setting-up-from-a-phone.md)
+(the guided setup has done that by now), then add it in Home Assistant.
+
+adb over USB takes only the computer the install ran on, by its key (`~/.android/adbkey`): keep a copy of that key if you
+change computers.
+
+**The clock** shows the time by itself once Home Assistant has told the Echo the time and your time zone. Its settings are on
+the settings page under **Lights**, and in Home Assistant: on or off, brightness, automatic brightness, 12-hour clock,
+timers and the action `clock_show` for a temperature or a weather icon of your own. The wiki has them all:
+[the clock display](../../docs/wiki/Light-ring.md#echo-dot-with-clock-the-clock-display).
+
+**Signed updates** arrive over Wi-Fi: pick a channel under **System › Online updates** on the settings page (release or
+beta); Home Assistant then offers the Echo's firmware update entity, and an update installs only if it is signed with
+this fork's release key. A pushed update has to verify against `update.pub` ([above](#how-the-layer-works)):
+
+```sh
+DEVICE=cheesecake scripts/ota-push.sh <echo-ip>
+```
 
 Installed updates live under `/data/local/hassmic/ota`, not in the system image. An update that passes its self test
 becomes the factory copy the Echo falls back to; one that does not is dropped and the previous version runs again.
 Volume Up held while the power goes on still enters TWRP in slot B.
 
-## Recovery
+## Going back to stock
 
-- **A firebreak run stops:** run the same command again with the same `--overlay` and path. It carries on from what the
-  Echo is doing and rewrites what it was writing.
-- **Rooted Fire OS does not start, or nothing shows on USB:** run the same command again — it starts the Echo in its
-  bootloader and puts TWRP back. The soldered wires are the way in.
-- **TWRP does not answer:** check the wires and another USB port; TWRP is on USB as `18d1:d001`, `Cheesecake-TWRP`,
-  firebreak's fastboot as `1949:0670`, Amazon's bootloader as `0e8d:2000`. The
-  [official guide's "If a run stops"][firebreak-guide] and firebreak's
-  [troubleshooting][firebreak-troubleshooting] name each case.
-- **Back to stock:** `uv run firebreak stock --device cheesecake 8349` (or without the build for 8888). TWRP and the
-  rooted bootloaders go with it; the Echo's data stays, so this port's files under `/data` remain with nothing to start
-  them. Afterwards the Echo is Amazon's own, and the bootloader's USB loader over the soldered wires is the only way
-  back in.
-- **A failed update** needs no firebreak: the Echo falls back to the previous version by itself (see
-  [Updates](../../docs/wiki/Updates.md)).
+```sh
+cd ../gamer-firebreak
+uv run firebreak stock --device cheesecake 8349
+```
 
-## Reference (developers)
+This puts the stock 8349 system, boot image and bootloader back on both slots from Amazon's update, with readback
+verification, and selects slot A; afterwards the Dot is Amazon's own, and the only way back in is the boot loader's USB
+loader over the wires. The Dot's data is not touched, so this port's files under `/data` stay with nothing to start them.
+One owner has run `stock` on a Dot with clock, with a gamer-firebreak of 2026-12-17 or before, and it started in stock
+Fire OS ([#12][gf12]).
 
-### Installation path
+## Troubleshooting
 
-`device.conf` selects `INSTALL=cheesecake-ubi`: `/system` is an immutable SquashFS image, so the port is baked into the
-system image while gamer-firebreak makes it, not written to `/system` by an installer. The layer packs what an update
-would install: every file under `/system/hassmic`, `VERSION`, `update.pub` and `hassmic.rc` as `/init.hassmic.rc`, plus
-the model's and Hassmic's SELinux rules and the mirror script. Its manifest names 8349 from the bundle's
-`device.conf` `FIRMWARE_FILE`, so gamer-firebreak refuses a layer that names none and installs the build a layer names
-before baking it in.
+### A Dot on its launch firmware
 
-Cheesecake's persistent ring set lives under `/data/local/hassmic/leds/etc`; the bootstrap exports that path as
-`HASSMIC_LED_ROOT`, so ring generation and status use its saved stock config and digest. Signed updates and promotion
-pointers live under `/data/local/hassmic/ota`: a self-tested update becomes the data-backed factory version
-(`main.sh promote_data_factory`), and a boot that is not reached from the network rolls back to the previous reached
-version or the image copy.
+The six Fire OS builds gamer-firebreak lists for this model (6562, 8149, 8338, 8344, 8349 and 8888) all ship the same
+low-level firmware. A Dot that still has another, such as that of the 2022 launch build (`NS6555`/4302N), is upgraded
+during the install, whatever Fire OS it runs: gamer-firebreak sees it from the recovery it just installed, asks once, writes
+nine volumes from Amazon's 8888 and the boot loader, and goes on. **That is one-way**: it can burn an anti-rollback fuse, after
+which older firmware never starts again. One owner reported it done on a Dot with clock (2026-12-20, [#12][gf12]).
 
-The display is Amazon's DisplayD, driven over AIPC/APLT (`displayd_native.cpp`), with the glyph map from
-`devices/cheesecake/LEDSegmentConfig.json` installed with the bundle and mounted at every satellite start by
-`boot.sh` → `display-map.sh` over `/system/etc/LEDSegmentConfig.json`. The map adds the fog glyph (U+1F32B) to stock's
-font. The research notes are in [`docs/re-displayd-cheesecake.md`](../../docs/re-displayd-cheesecake.md) and the wiki's
-[matrix display](../../docs/wiki/Matrix-display.md).
+### The light ring stays dark
 
-Build profile: `board.c`, `device.mk`, `kconfig`, `Module.symvers` and `probe.md5` record the 8349 audio, Pryon,
-LED-shim, Wi-Fi motion and kernel ABI inputs. Keep the firmware pin until the port is explicitly checked against
-another build. The image is built for `armv7a-linux-androideabi24` against the stock 8349 libraries.
+The launch firmware's LED co-processor has no program for the ring. One of the Dots with this port came from that
+firmware and was brought to 8888 before gamer-firebreak did the [upgrade above](#a-dot-on-its-launch-firmware): the clock works,
+the ring stays dark. The way out is to update gamer-firebreak (`git pull`, `uv sync`) and run the install command again, with
+the layer: it then asks for the upgrade. Whether that brought this Dot's ring back has not been reported yet.
 
-### Image, restore scope and policy
+### The clock stays dark, or shows Amazon's clock
 
-The pinned package is `update-kindle-cheesecake-NS6575_user_8349_0013323246980.bin`, SHA-256
-`5d500609b358f49cdaac6b8331a453f80922b398371d7fef86f61189258c5d5f`. Firebreak's `stock` reads every non-padding image
-of the selected OTA: `system`, `boot` and U-Boot on both slots, the MCU, SCP and both TEE volumes, and the four raw
-`brhgptlk` copies. The three `reserve_*` partitions are zero padding in every surveyed OTA and stay untouched; IDME,
-persist, misc, cache and userdata are outside the OTA image restore. After an `unlock`, slot A holds the rooted 8349
-system with the port and slot B holds recovery, so the installed Echo is not stock on every partition.
+The wiki says what to look for in the log:
+[the clock display](../../docs/wiki/Light-ring.md#echo-dot-with-clock-the-clock-stays-dark-or-shows-amazons-clock). If your
+Dot has one of the two LED drivers nobody has tried, please open an issue with those lines, also when it works.
 
-The layer follows the Echo Dot 5's current permissive root model; privilege reduction is a later hardening pass. An
-older Cheesecake builder patched stock init triggers through `hassmic.debug.stock`; Firebreak layers leave those
-triggers stock, so check normal startup and `stock-online` mode during the first acceptance.
+### The layer is refused, or the image does not fit
 
-### What has run
+As on the Echo Dot 5: [the layer is refused](../cannoli/README.md#the-layer-is-refused),
+[the image does not fit its volume](../cannoli/README.md#the-image-does-not-fit-its-volume). gamer-firebreak says so before
+anything is written.
 
-- **On hardware:** this port's runtime on a rooted 8349 Echo Dot 5 with clock — the matrix displaying the clock, a
-  timer, music titles and Assist replies, with the uppercase setting.
-- **Once, on one Cheesecake, 2026-12-16:** gamer-firebreak's `unlock --device cheesecake` from stock 8349, without a
-  layer; it rooted the Echo and its recovery, adb daemon, policy tool and UBI helper ran. The official guide's
-  [what has run][firebreak-guide] has the full account.
-- **`firebreak unlock --device cheesecake --check`** has run successfully on the test Echo here.
-- **Not yet on a Cheesecake:** this port's layer route (`--overlay`), `firebreak stock` with any build, the read and
-  write of the bootloader's raw partitions, the upgrade of a unit on launch firmware, a second unit, and the route from
-  Linux or Windows.
-- The port's update/rollback lifecycle and the ring-resource mount are in the running image; their acceptance on the
-  production image remains open.
+### A firebreak run stops, or rooted Fire OS does not start
+
+Run the same command again with the same `--overlay` and path. It carries on from what the Echo is doing and rewrites
+what it was writing. If the Echo does not come up on USB, run the same command again — it starts the Echo in its
+bootloader and puts TWRP back. The soldered wires are the way in; the [official guide][firebreak-guide] and
+firebreak's troubleshooting name each case.
+
+## How the port runs
+
+**Worked out from the firmware and checked against it:**
+
+- **Audio, wake word, mixer**: `libmixerAPI.so`, `libpryon.so` and `libasp.so` are byte for byte the Echo Dot 5's
+  ([`probe.md5`](probe.md5)); `bin/mixer` is the same build; `PuffinApp` is this firmware's own build.
+- **SELinux**: every type and attribute the rules name is in this firmware's policy. The rules follow the Echo Dot 5's
+  current permissive root model; privilege reduction is a later hardening pass.
+- **Kernel**: the configuration in `boot.img` is the Dot 5's but for the local version, the stack protector and the system
+  keyring ([`kconfig`](kconfig)). The symbol CRCs, read from `boot.img` with `tools/kcrc.py`, are the Dot 5's for every
+  symbol Wi-Fi motion's module imports ([`Module.symvers`](Module.symvers)).
+- **Services and paths**: every stock service [`device.conf`](device.conf) names, the Alexa start trigger, the wake word
+  manifest and the sounds' folder are there. The device trees name the same buttons, mute switch, amplifier, light sensor
+  and ring as the Dot 5's.
+
+**What differs from the Dot 5's files**: the product's names, model number and firmware in `device.conf` and
+[`board.c`](board.c); this firmware's own [`kconfig`](kconfig), `probe.md5` and `stubs/`; and the clock display
+(`display_chips` in `board.c`, `DISPLAY_LEDS` and `DISPLAY_SERVICE` in `device.conf`, `CLOCK_DISPLAY` in
+[`device.mk`](device.mk)). The speaker gain, light sensor, thermal zone, call microphone, music latency and SCO routes in
+`board.c` are the Dot 5's measurements; the volume curve is still the Dot 2's placeholder. Wi-Fi motion's module builds
+and has not been loaded.
+
+**Updates and rollback (this fork's `cheesecake-ubi`).** `/system` is an immutable SquashFS image, so the port is baked in
+while gamer-firebreak makes it. Cheesecake's persistent ring set lives under `/data/local/hassmic/leds/etc`; the bootstrap
+exports that path as `HASSMIC_LED_ROOT`, so ring generation and status use its saved stock config and digest. Signed
+updates and promotion pointers live under `/data/local/hassmic/ota`: a self-tested update becomes the data-backed
+factory version (`main.sh promote_data_factory`), and a boot that is not reached from the network rolls back to the
+previous reached version or the image copy. This is the same model an existing 8349 installation already runs, so its
+updates stay compatible across this change.
+
+## Reference: the clock display
+
+hassmic draws it itself ([`display.c`](../../src/hassmic/display.c)). At each start root's `main.sh` gives it the chips' files
+(`DISPLAY_LEDS`), and only then stops Amazon's `displayd`, which would draw its own clock over ours and blank the display in a
+dark room. Amazon's software starts `displayd` again now and then, so `main.sh` keeps it down.
+
+**The dots.** Three chips of 36 channels behind Linux's LED class: `frame_0` left, `frame_1` middle, `frame_2` right, as the
+clock stands upright. They carry one chain of dots in turn, column by column from the left, each column top to bottom:
+
+- 21 columns of 5 dots, then two dots at the far right: the upper shows that a timer runs, the lower is stock's for alarms.
+- The left chip's channel 0 is wired to nothing.
+- The chips change over in the middle of a column: the top dot of the right block's first column is the middle chip's
+  channel 35.
+
+This was measured dot by dot on an AW21036 Dot (2026-12-08). The first reading was half a turn around, which the digits 0, 1,
+2, 5 and 8 do not show; measure with a 3 or a 7. The device trees give all three drivers the same `frame-channel-map`, so one
+map serves them. Fire OS 8349's boot image carries the same three drivers and map, and its `led_display_config.json`,
+`LEDSegmentConfig.json` and `init.displayd.rc` are byte for byte 8888's.
+
+**The driver.** The boot loader enables the one the board has; the name in `/sys/class/leds` (`aw21036:frame_0`) tells which.
+The LP5036 and the IS31FL3246 are supported from the firmware alone (`led_display_config.json`, `libdisplay_hal.so`, the
+device trees).
+
+**The brightness** goes by the table stock uses, `/system/etc/led_display_config.json`: per driver and colour of the cover,
+133 steps of the value in the frame, the `brightness` file and a global one (`whitebalance`, `global_current`). Stock lowers
+the top step while the Echo is hot; hassmic does not. Writing the brightness latches a chip anew, so the level is written only
+when it changes, and a picture only when its dots do.
+
+**Settings and Home Assistant**: `clock_display`, `clock_brightness`, `clock_face`, `clock_timers`,
+`clock_auto_brightness`, `clock_darkest` (page only) and `clock_12h` in the settings page's **Lights › Clock display**
+card; the matching switches, numbers, select and the action `clock_show` in Home Assistant
+([the clock display](../../docs/wiki/Light-ring.md#echo-dot-with-clock-the-clock-display)). An Echo that ran this fork's
+earlier DisplayD build carries its `display_on`, `display_brightness`, `display_adaptive_brightness` and
+`display_clock_24h` over to `clock_display`, `clock_brightness`, `clock_auto_brightness` and `clock_12h` once, when the
+new keys are not set yet.
+
+## Reference: the fork's display features
+
+Before adopting upstream's `display.c`, this fork drove Amazon's `displayd` over AIPC (`displayd.c`,
+`displayd_native.cpp`): the clock, timers and brightness above, and in addition music titles (Sendspin and Bluetooth
+AVRCP, with the pause symbol), scrolling text from the settings page and Home Assistant (`matrix_display_text`,
+`/api/display/text`), an uppercase option for generated text, the volume level while it changes, and Assist replies
+parsed for temperature, weather icon (fog included), high/low and percentages (`assistreply.c`). The old entity names
+were `matrix_display`, `matrix_display_adaptive_brightness`, `matrix_display_24_hour_clock`, `matrix_display_uppercase`,
+`matrix_display_assist_replies`, `matrix_display_brightness`, `matrix_display_text` and `display_text_timeout`; their
+settings stay in `state/config`, and the code stays in the tree (`tests/fake_web_displayd.py`, `make unit-displayd`,
+`make unit-assistreply`, `make unit-glyph_map` still exercise it on the PC). They are not active while `display.c` drives
+the matrix and come back when they are ported onto it; `clock_show` covers temperatures, weather icons and short text
+meanwhile. The research notes are in [`docs/re-displayd-cheesecake.md`](../../docs/re-displayd-cheesecake.md).
 
 [firebreak-guide]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/cheesecake.md
-[gamer-firebreak]: https://github.com/Gamer92000/gamer-firebreak
 [releases]: https://github.com/weedpump/echo-dot-assist/releases
-[firebreak-troubleshooting]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/troubleshooting.md
+[gf12]: https://github.com/Gamer92000/gamer-firebreak/issues/12

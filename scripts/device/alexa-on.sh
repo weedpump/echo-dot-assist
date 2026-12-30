@@ -4,7 +4,7 @@
 pkill hassmic; pkill mixcap; pkill mixplay
 rm -f /data/misc/avahi/services/hassmic.service /data/misc/avahi/services/hassmic-plugin-*.service
 command -v ledctrl > /dev/null && ledctrl -c
-for s in $UPDATE_SERVICES $BT_SERVICE; do start $s; done
+for s in $UPDATE_SERVICES $BT_SERVICE $DISPLAY_SERVICE; do start $s; done
 # Restore the properties and stock-only services saved before alexa-off stopped them.
 SERVICE_STATE=/data/local/hassmic/alexa-service-state
 if [ -f "$SERVICE_STATE" ]; then

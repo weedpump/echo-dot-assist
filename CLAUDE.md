@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Turns Amazon Echos into Home Assistant voice satellites. Supported so far: Echo Dot 3 (2018, `donut`, Fire OS 6574.1 /
 `donut_puffin` NS65741 only); the repo is laid out for more models (`devices/`, see "Models" below; the Echo Input, `cupcake`: donut's
 platform with the Shows' Android software, one LED, no speaker, running on one, `docs/re-cupcake.md`; the Echo Dot 4,
-`brownie`: the Echo 4's platform with the Dot 5's storage and boot chain, from the firmware, running on three Dot 4s, rooted from stock by gamer-firebreak's whole route with the layer, the basic functions tried and working; its guided setup shares `scripts/lib/firebreak.sh` with the Dot 5's). Amazon's audio front end (`mixer` daemon + `libasp`: AEC, beamforming, mic calibration) and wake word engine
+`brownie`: the Echo 4's platform with the Dot 5's storage and boot chain, from the firmware, running on three Dot 4s, rooted from stock by gamer-firebreak's whole route with the layer, the basic functions tried and working; its guided setup shares `scripts/lib/firebreak.sh` with those of the Dot 5, `cannoli`, the one with clock, `cheesecake`, and the Echo 4, `laser`). Amazon's audio front end (`mixer` daemon + `libasp`: AEC, beamforming, mic calibration) and wake word engine
 (`libpryon.so`) stay; the Alexa client `PuffinApp` is replaced by `hassmic`, a C daemon that is a client of the mixer
 through the reverse-engineered C API of `libmixerAPI.so` and speaks the ESPHome native API (default) or Wyoming.
 
@@ -321,6 +321,10 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # (one client at a time: hassmic keeps one connection), drawn again after ledcontroller
 .venv/bin/python tests/fake_ha_ring_live_acs.py # the light ring live there: frames into hassmic_live through the shim,
                                              # set once, unset for the Echo's own and mute, set again after ledcontroller
+.venv/bin/python tests/fake_ha_offline_ring.py # the ring while Home Assistant is away (main.c offline_tick, setting
+                                             # offline_ring; HASSMIC_OFFLINE_MS): the wait, other patterns first
+.venv/bin/python tests/fake_ha_clock.py       # the clock display (the Echo Dot 5 with clock) against build/hassmic-host-clock:
+                                             # entities, clock_show, levels, timers, a restart, none without root's files
 .venv/bin/python tests/fake_ha_bt_proxy.py     # the Bluetooth proxy switched off and on (issue #152): device info, scan,
                                              # subscriptions, slots and connections refused (fake_improv.py's controller)
 .venv/bin/python tests/fake_improv.py         # setup from a phone: Improv over BLE against a fake controller on a pty
@@ -342,13 +346,13 @@ build jobs sign with a throwaway key) with the release key (base64 of `secrets/r
 shipped in every bundle; `keys/release.conf` names it and the repository, `UPDATE_REPO`; a fork's own releases:
 `scripts/fork-release.sh`, `secrets/fork.conf` over it, in CI from the variable `RELEASE_PUBLIC_KEY`, and a fork's
 own plugin index from `PLUGIN_INDEX_URL`, `PLUGINS_PUBLIC_KEY`, `PLUGINS_PUBLIC_KEY2`).  The models gamer-firebreak roots
-(device.conf `LAYER=1`: cannoli, brownie, laser) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
+(device.conf `LAYER=1`: cannoli, cheesecake, brownie, laser) have a third file in a release, `hassmic-<codename>-overlay.zip`: the layer
 for gamer-firebreak, which roots the Dot with nothing to build and bakes the layer in (`scripts/overlay.py` from the bundle:
 the model from its device.conf's PRODUCT and LAYER=1, the Fire OS build the layer is made for from its FIRMWARE_FILE
 (`_user_<build>_`: gamer-firebreak refuses a layer that names none, and puts the build a layer names on the Echo), the bundle's files, the release key's public half as
 `update.pub`, the model's SELinux chain (`devices/<codename>/sepolicy.rules` as `<codename>.rules`) with the mirror
 script; the release job holds its own to the build job's as the bundle's; their content IDs hash the layer;
-`tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/brownie/README.md`, `devices/laser/README.md`).  No key may be of small order
+`tests/overlay_test.py`; `devices/cannoli/README.md`, `devices/cheesecake/README.md`, `devices/brownie/README.md`, `devices/laser/README.md`).  No key may be of small order
 (`src/include/edkey.h` `ed_key_weak`: the null signature verifies under it for every text; Monocypher's check is
 cofactored): the Makefile refuses one (`key_bad`, through `scripts/otatool.py` `weak()`, which also refuses every
 encoding `decode()` does not read: six Monocypher reads as small order; no python3: no key passes), and every place
@@ -1850,7 +1854,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   of the library: `has` lines (a design in one pack at most) and `use` lines naming only those (version 2,
   `pack_normal`); shared with their designs inside (version 1: the page's `.ringpack` and copies).  The page: ring.js.  Every pattern of the core goes
   through `led()` -> `ring_set`/`ring_unset`, which knows from each file how long it shows; while one does, HA's light
-  is off.  The Echo Show's band (`ring_band.c`) has the same slots and draws designs itself, flattened and never
+  is off.  Home Assistant away (main.c `offline_tick`, setting `offline_ring`, off; slot `offline`, stock's
+  `anim_start_error_looping`): only while nothing else of the Echo's own shows; `led()` takes it off before any other
+  pattern (`led_mu`, after `core_lock`), the tick puts it back.  The Echo Show's band (`ring_band.c`) has the same slots and draws designs itself, flattened and never
   turned (band position p = LED p + 5: the talker's pair in the middle): Apply needs no root there
   (`ring_designs_live`), and `ring_stock` gives the page the band's own patterns as files.  Every ledctrl call (patterns and brightness) goes through `ledq.c` (issue #40): one at a time, in order,
   each waited for, in its own thread (started together, an unset can overtake its set and leave the pattern on);
@@ -2003,6 +2009,23 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   PC: `HASSMIC_FAKE_BAND` (a program speaking ringbar's protocol), `tests/unit/ring_band_test.c` (designs too, a restart
   on the same state included); `tests/unit/band_map_test.py` holds web/ring.js's band drawing to ring_band.c's, pixel
   for pixel (node).  The band's height comes from `state/config` before `ring_start` (`settings_peek`).
+- **Clock display** (`display.c`, `display.h`, device.mk `CLOCK_DISPLAY`, else `display_none.c`; the Echo Dot 5 with
+  clock, cheesecake): 107 dots on three LED driver chips, written through their LED class files (`frame`, `brightness`,
+  a global one).  `board.display_chips` = the drivers the model is built with (one of three; the first that is there),
+  device.conf `DISPLAY_LEDS` the same for root (`main.sh` `display_frame` gives them to group `LED_GID` and only then
+  stops stock's `displayd`; `displayd_watch`, block `display`); not writable = `display_present()` 0, no settings.  Levels
+  by stock's `led_display_config.json` (`display_table`).  Auto brightness is stock's `displayd` curve (`display_auto_level`), never
+  under setting `clock_darkest` (30, page only); the lux through its 3 s low pass; dashes in place of the time until
+  `clock_synced()` and a zone is set (`time_known`; `clock_zone_restore`: the firmware empties the zone at every boot).  One thread, once a second and when poked; `core_lock` never
+  inside `lock`, neither held over a write or fade.  `HASSMIC_FAKE_DISPLAY=<dir>` (as /sys/class/leds),
+  `build/hassmic-host-clock`, `make unit-display`, `tests/fake_ha_clock.py`.
+  This fork (weedpump) pins cheesecake to Fire OS 8349 and its own `INSTALL=cheesecake-ubi` data-backed updates
+  (`/data/local/hassmic/ota`, `ROLLBACK=/data/local/hassmic/rollback`, `prepare.sh`/`boot.sh` the fork's); `display.c` is
+  the only active display driver (`DISPLAYD` is not set, `board.displayd` is 0).  The fork's earlier DisplayD backend
+  (`displayd.c`/`displayd_native.cpp`, `assistreply.c`, `DISPLAY_*` settings, matrix entities and `/api/display/text`)
+  is kept in the tree and host tests for the feature port onto `display.c`; `settings_load` carries
+  `display_on`/`display_brightness`/`display_adaptive_brightness`/`display_clock_24h` over to `clock_*` once and
+  `settings_write` keeps the remaining `display_*` values.  `tests/fake_ha_clock_migrate.py`, `make unit-cheesecake_ota`.
 - `src/include/`: headers for the reversed Amazon libraries (`mixer_api.h`, `pryon_api.h`, `aipc_api.h`) and `netio.h`.
 - `src/tools/`: standalone device tools (`rcpbridge`: the radio for one client, root's; `mixcap`, `mixplay`, `slplay` (the Android models' mixplay: OpenSL ES on the music stream), `pryon_test`, `aed_test`, `latency`, `runas` — AIPC refuses uid 0 and
   the image has no `su`; `curlspy`, `hciscan`, `a2dpprobe`, `scoprobe`, `ebcprobe`, `dha_test` not in `all`).

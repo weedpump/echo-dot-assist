@@ -29,7 +29,7 @@ Unfamiliar word? [Words used here](Words-used-here.md). Quick answers: [FAQ](FAQ
 | [Music and volume](Music-and-volume.md) | Music Assistant, phones over Bluetooth, volumes, the equalizer |
 | [Drop In](Drop-In.md) and [Phone calls](Phone-calls.md) | calls between Echos, and your phone's calls on the Echo |
 | [Echo Show](Echo-Show.md) | the screen, music on it, Kiosk Satellite |
-| [Matrix display](Matrix-display.md) | the Echo Dot 5 with clock: clock, timer, music titles, Assist replies |
+| [Matrix display](Matrix-display.md) | the Echo Dot 5 with clock: the earlier DisplayD-based matrix features, kept for the port onto the daemon's own clock driver ([Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)) |
 | [In Home Assistant](In-Home-Assistant.md) and [Sensors](Sensors.md) | every entity the Echo gives Home Assistant |
 | [Thread and Zigbee](Thread-and-Zigbee.md) | the Echo 4's radio |
 | [Plugins](Plugins.md) | programs by others, in a sandbox |
@@ -57,5 +57,5 @@ Echo did: [Reading the log](Reading-the-log.md). Still stuck: [Getting help](Get
 
 - **Installing a model** step by step: its page, from [Supported Echos](../../README.md#supported-echos).
 - **Unlocking the Echo** is, for most models, R0rt1z2's work: the model's XDA thread is the place for it, linked from
-  its page. The Echo Dot 5, Dot 4 and Echo 4 are rooted with gamer-firebreak instead (their pages).
+  its page. The Echo Dot 5 (with or without clock), Dot 4 and Echo 4 are rooted with gamer-firebreak instead (their pages).
 - **What changed**: [the changelog](../../CHANGELOG.md). **How it is secured**: [security](../SECURITY.md).

@@ -15,6 +15,7 @@
 #include "btout.h"
 #include "micend.h"
 #include "micgain.h"
+#include "display.h"
 #include "ring.h"
 #include "ringlive.h"
 #include "ringstop.h"
@@ -59,10 +60,16 @@ static const char *const timer_sounds[4] = { "timer", "alarm", "beep", "custom" 
 static const char *const music_pages[3] = { "off", "face", "home" };    /* screen_music_page(): src/ui MP_OFF, MP_FACE, MP_HOME */
 /* the aligner's languages first (tools/wakealign/build.sh; main.c speech_locale), then those it has no model for yet,
  * which it leaves out (the zone's, else the word's own, as before they were listed; issue #176): the screen's date
- * speaks them all (src/ui/lang.c).  Stored by name, so the list may grow */
+ * speaks them all but Japanese (src/ui/lang.c).  Stored by name, so the list may grow */
 static const char *const speech_langs[] = { "auto", "de", "en", "fr", "es", "ja", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "ro" };
 #define SPEECH_LANGS ((int)(sizeof speech_langs / sizeof *speech_langs))
 static _Atomic int speech_lang;                         /* read without the lock: the aligner's and the screen's threads */
+/* the screen's date in another language than the one spoken (issue #496: Portuguese has no aligner sounds, Spanish ones
+ * do for it): those src/ui/lang.c writes, so no Japanese (the firmware's Roboto has no kanji: it came out English).
+ * auto: as speech_language.  Stored by name too */
+static const char *const date_langs[] = { "auto", "de", "en", "fr", "es", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "ro" };
+#define DATE_LANGS ((int)(sizeof date_langs / sizeof *date_langs))
+static _Atomic int date_lang;                           /* read without the lock: the screen's thread */
 static int wake_adapt = 1;
 
 const struct bt_lang bt_langs[] = {
@@ -97,7 +104,7 @@ static int light_sensor;                                /* off: auto brightness 
 #endif
 static int kiosk_net = 1;                                 /* lockdown.sh reads it from state/config */
 static int wifi_roam = 1;                                 /* root's roam.sh reads it from state/config */
-static int kiosk_mic;                                     /* off: main.sh keeps RECORD_AUDIO from the app; it reads state/config */
+static atomic_int kiosk_mic;                              /* off: main.sh keeps RECORD_AUDIO from the app; it reads state/config */
 static int kiosk_cam;                                     /* off: and CAMERA */
 static int kiosk_dlna;                                    /* off: lockdown.sh admits the app's DLNA renderer only on "=on" */
 static int thread_nat64, thread_pd, thread_csl;            /* off: root's main.sh reads them (radio_watch) */
@@ -249,9 +256,12 @@ static int colour_actual(void)
     return n == 2 && v[1] == '\n' && (v[0] == '0' || v[0] == '1') ? v[0] - '0' : -1;
 }
 
+/* what the clock face shows when nothing else does (display.h): the time, or the last thing shown */
+static const char *const clock_face_values[] = { "clock", "temperature" };
+
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, DISPLAY_ON, DISPLAY_ADAPTIVE, DISPLAY_LEVEL, DISPLAY_TEXT_TIMEOUT, DISPLAY_CLOCK_24H, DISPLAY_UPPERCASE, DISPLAY_ASSIST_REPLIES, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, DISPLAY_ON, DISPLAY_ADAPTIVE, DISPLAY_LEVEL, DISPLAY_TEXT_TIMEOUT, DISPLAY_CLOCK_24H, DISPLAY_UPPERCASE, DISPLAY_ASSIST_REPLIES, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BLE_ADV, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -317,8 +327,18 @@ static const struct setting table[NSET] = {
     [BT_LANG]     = { "bluetooth_announcement_language", "Announcement language", "Bluetooth", NULL, S_CHOICE, 0, 0, 1, 0 },
     [LED_AUTO]    = { "led_auto_brightness", "LED auto brightness", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     [LED_LEVEL]   = { "led_brightness", "LED brightness", "Lights", "%", S_INT, 0, 100, 1, 0 },
+    /* main.c offline_tick (discussion #498).  Off: red light for as long as Home Assistant is away, at night too */
+    [OFFLINE_RING] = { "offline_ring", "Show when Home Assistant is disconnected", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* ring.c keeps it: where the light's fill starts.  Not exported: it is for how this Echo stands */
     [RING_ROT]    = { "ring_rotation", "Light ring rotation", "Lights", "LEDs", S_INT, 0, 23, 0, 0 },   /* settings_max() */
+    /* the clock display (display.h): the matrix of the Dot 5 with clock, the entities always with it */
+    [CLOCK_ON]    = { "clock_display", "Clock display", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_LEVEL] = { "clock_brightness", "Clock brightness", "Lights", "%", S_INT, 0, 100, 1, 0 },
+    [CLOCK_MODE]  = { "clock_face", "Clock face", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [CLOCK_TIMERS] = { "clock_timers", "Timers on the clock", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_AUTO]  = { "clock_auto_brightness", "Clock auto brightness", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_LEAST] = { "clock_darkest", "Darkest level", "Lights", "%", S_INT, 1, 100, 1, 0 },
+    [CLOCK_12H]   = { "clock_12h", "12-hour clock", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* screen.c tells the UI (src/ui/scene.c music_page_tick): the Playing tab in place of the face, or of the home app
      * too, while a track plays; only where the model has the UI */
     [MUSIC_PAGE]  = { "music_on_screen", "Music on the screen while it plays", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
@@ -339,6 +359,8 @@ static const struct setting table[NSET] = {
     [SCREEN_TIMERS] = { "screen_timers", "Timers on screen", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* screen.c, the UI's face.c: a screen saver, the time and date across the screen where it went dark */
     [SCR_CLOCK]   = { "screen_clock", "Clock when idle", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* screen.c "lg": the date under that clock and in the drawer, on every Echo with the screen UI */
+    [DATE_LANG]   = { "date_language", "Date language", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* the screen's timeout in place of stock's 5 min (mic off and Do not disturb: 1 min at most); 0 never: ring_band.c
      * sets it, or with the clock on over our own screen, the UI counts it */
     [SCR_SLEEP]   = { "screen_sleep_minutes", "Screen sleeps after", "Lights", "min", S_INT, 0, 120, 1, 0 },
@@ -510,6 +532,9 @@ static int present(enum id i)
     case SOUND: return sound_model() != SOUND_NONE;               /* the firmware has one on every model so far */
     case LIGHT_SENSOR: return core_lux() == core_lux();          /* a light sensor: not NAN */
     case LED_AUTO: return core_led_has_auto();
+    case CLOCK_ON: case CLOCK_LEVEL: case CLOCK_LEAST: return display_present();
+    case CLOCK_MODE: case CLOCK_TIMERS: case CLOCK_12H: return display_present();
+    case CLOCK_AUTO: return display_present();         /* (never by a reading: one that failed would lose the setting) */
     case WIFI_MOTION: case WIFI_SENS: return wifimotion_present();
     case WIFI_SIGNAL: return wifirssi_present();
     case ULTRASOUND_MOTION: case ULTRASOUND_RANGE: case ULTRASOUND_SENS: return ultrasound_present();
@@ -534,7 +559,7 @@ static int present(enum id i)
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
     case SCREEN_TIMERS: return screen_timers_on(-1) >= 0;
-    case SCR_CLOCK: return screen_clock(-1) >= 0;
+    case SCR_CLOCK: case DATE_LANG: return screen_clock(-1) >= 0;
     case SCR_SLEEP: return screen_sleep_min(-1) >= 0;
     case SCR_MOTION_KEEP: return screen_motion_keep(-1) >= 0 && wifimotion_present();
     case SCR_MOTION_WAKE: return screen_motion_wake(-1) >= 0 && wifimotion_present();
@@ -598,6 +623,7 @@ int settings_choices(const struct setting *s, const char *const **names)
 {
     switch (s - table) {
     case DENOISE: *names = denoise_values; return 4;
+    case CLOCK_MODE: *names = clock_face_values; return 2;
     case WAKE_SOUND: *names = wake_sounds; return 3;
     case BT_LANG:
         for (int i = 0; i < bt_lang_count; i++) bt_lang_codes[i] = bt_langs[i].code;
@@ -610,6 +636,7 @@ int settings_choices(const struct setting *s, const char *const **names)
     case RADIO_PROGRAM: *names = radio_programs; return 2;
     case WAKE_ENGINE: return core_wake_engines(names);        /* the fixed three and the wake plugins (main.c) */
     case SPEECH_LANG: *names = speech_langs; return SPEECH_LANGS;
+    case DATE_LANG: *names = date_langs; return DATE_LANGS;
     case DROPIN_ANSWER: *names = dropin_answers; return 2;
     case MUSIC_PAGE: *names = music_pages; return 3;
     case TIMER_SOUND: *names = timer_sounds; return 4;
@@ -636,6 +663,7 @@ int settings_get(const struct setting *s)
     switch (s - table) {
     case WAKE_ENGINE: return core_wake_engine(-1);
     case SPEECH_LANG: return speech_lang;
+    case DATE_LANG: return date_lang;
     case WAKE_ADAPT: return wake_adapt;
     case WAKE_CLIPS: return wakeclip_enable(-1);
     case MIC_LEVEL: return mic_level;
@@ -661,6 +689,14 @@ int settings_get(const struct setting *s)
     case BT_LANG: return bt_lang;
     case LED_AUTO: return core_led_auto(-1);
     case LED_LEVEL: return core_led_brightness(-1);
+    case OFFLINE_RING: return core_offline_ring(-1);
+    case CLOCK_ON: return display_on(-1);
+    case CLOCK_LEVEL: return display_level(-1);
+    case CLOCK_MODE: return display_mode(-1);
+    case CLOCK_TIMERS: return display_timers(-1);
+    case CLOCK_AUTO: return display_auto(-1);
+    case CLOCK_LEAST: return display_least(-1);
+    case CLOCK_12H: return display_12h(-1);
     case RING_ROT: return ring_rotation(-1);
     case SOUND: return core_sound(-1);
     case WIFI_MOTION: return wifimotion_enable(-1);
@@ -682,7 +718,7 @@ int settings_get(const struct setting *s)
     case ARB_OFFSET: return arb_offset(INT_MIN);
     case WIFI_ROAM: return wifi_roam;
     case KIOSK_NET: return kiosk_net;
-    case KIOSK_MIC: return kiosk_mic;
+    case KIOSK_MIC: return settings_kiosk_mic();
     case KIOSK_CAM: return kiosk_cam;
     case KIOSK_DLNA: return kiosk_dlna;
     case RADIO: return radio_mode(-1);
@@ -755,6 +791,7 @@ static void put(enum id i, int v)
     switch (i) {
     case WAKE_ENGINE: core_wake_engine(v); break;
     case SPEECH_LANG: speech_lang = v; screen_language_changed(); break;
+    case DATE_LANG: date_lang = v; screen_language_changed(); break;
     case WAKE_ADAPT: wake_adapt = v; break;
     case WAKE_CLIPS: wakeclip_enable(v); break;
     case MIC_LEVEL: mic_level = v; core_mic_level(v); break;
@@ -779,7 +816,15 @@ static void put(enum id i, int v)
     case BT_ANNOUNCE: core_bt_announce(v); break;
     case BT_LANG: bt_lang = v; break;
     case LED_AUTO: core_led_auto(v); break;
+    case OFFLINE_RING: core_offline_ring(v); break;
     case LED_LEVEL: core_led_brightness(v); break;              /* a level of its own: auto off, or it moves */
+    case CLOCK_ON: display_on(v); break;
+    case CLOCK_LEVEL: display_level(v); break;
+    case CLOCK_MODE: display_mode(v); break;
+    case CLOCK_TIMERS: display_timers(v); break;
+    case CLOCK_AUTO: display_auto(v); break;
+    case CLOCK_LEAST: display_least(v); break;
+    case CLOCK_12H: display_12h(v); break;
     case RING_ROT: ring_rotation(v); break;
     case SOUND: core_sound(v); break;
     case WIFI_MOTION: if (!loading && v && !wifimotion_enable(-1)) { wifimotion_enable(v); wifimotion_switched_on(); } else wifimotion_enable(v); break;
@@ -801,7 +846,7 @@ static void put(enum id i, int v)
     case ARB_OFFSET: arb_offset(v); break;
     case WIFI_ROAM: wifi_roam = v; break;
     case KIOSK_NET: kiosk_net = v; break;
-    case KIOSK_MIC: kiosk_mic = v; break;
+    case KIOSK_MIC: atomic_store(&kiosk_mic, v); break;
     case KIOSK_CAM: kiosk_cam = v; break;
     case KIOSK_DLNA: kiosk_dlna = v; break;
     case RADIO: radio_mode(v); break;
@@ -928,8 +973,9 @@ static size_t format(const struct setting *s, char *out, size_t cap)
  * wake_engine=plugin:<id> in one request ends as one that took them one by one in that order.  An export lists the two
  * plugin switches first as well (settings_text), so the file reads in the order it is applied */
 static int switches(int i) { return i == VOL_SPLIT || i == ASSIST_LINK || i == SOUNDS_LINK || i == TIMER_LINK || i == CALL_LINK || i == COMMUNITY; }
-#define RANKS 3
-static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : 2; }
+/* The clock display's auto last: its level switches auto off, so "auto on" beside a level must come after it */
+#define RANKS 4
+static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : i == CLOCK_AUTO ? 3 : 2; }
 
 /* What state/config holds: the settings no other module keeps */
 static int ours(enum id i) { return i != ARB && i != SS_UNPAIRED && i != EQ_BASS && i != EQ_MID && i != EQ_TREBLE && i != BT_OUT_DELAY && i != VOLUME; }
@@ -952,6 +998,12 @@ static int settings_write(void)
             /* -w remote in hassmic.conf's ARGS: the engine reads "homeassistant" while it is there, and written so, the
              * owner's own choice was gone once ARGS lost it (any setting saved meanwhile wrote it: the mute switch,
              * the volume).  What the file says stays, or nothing (found by a review of b294fa0's tests) */
+            char own[64];
+            if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
+            continue;
+        } else if (i >= CLOCK_ON && i <= CLOCK_12H && board.display_chips && !display_present()) {
+            /* The clock's display is the model's but not hassmic's in this run (root could not give its files): what the
+             * file says stays, or one start like that and any setting saved in it would switch the display back on */
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
@@ -1137,8 +1189,10 @@ int settings_peek_raw(const char *name, char *out, size_t cap)
     return !peek_in("preset", name, NULL, out, cap) ? 0 : r;
 }
 
+int settings_kiosk_mic(void) { return atomic_load(&kiosk_mic); }
 int settings_mic_level(void) { return mic_level; }
 const char *settings_speech_language(void) { int l = speech_lang; return l > 0 && l < SPEECH_LANGS ? speech_langs[l] : ""; }
+const char *settings_date_language(void) { int l = date_lang; return l > 0 && l < DATE_LANGS ? date_langs[l] : ""; }
 int settings_bt_proxy(void) { return bt_proxy; }
 int settings_on(const char *name) { const struct setting *s = settings_find(name); return s && s->type == S_BOOL && settings_get(s); }
 const struct bt_lang *settings_bt_lang(void) { return &bt_langs[bt_lang]; }
@@ -1192,6 +1246,7 @@ size_t settings_text(char *out, size_t cap, int export_only)
         if (export_only && !s->export_) continue;
         /* a level fixes it (auto off): with auto on, the level is only what the room made it */
         if (export_only && x.ids[i] == LED_LEVEL && present(LED_AUTO) && core_led_auto(-1)) continue;
+        if (export_only && x.ids[i] == CLOCK_LEVEL && display_auto(-1)) continue;       /* setting it would end the auto there */
         if (export_only && x.ids[i] == SCR_COLOUR) snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
         else format(s, v, sizeof v);
         n += (size_t)snprintf(out + n, cap - n, "%s=%s\n", s->name, v);

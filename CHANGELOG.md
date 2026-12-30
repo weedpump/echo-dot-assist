@@ -2,6 +2,64 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — Echo Dot 5 with clock: its own clock display, and the merged port on Fire OS 8349
+
+- **The clock display now runs on Hassmic's own driver** (`display.c`, the port upstream uses): the time, running
+  timers, brightness, automatic brightness, 12-hour clock, and the action `clock_show` for a temperature or a weather
+  icon. The settings are under **Lights › Clock display** and in Home Assistant as **Clock display**, **Clock
+  brightness**, **Clock auto brightness**, **Clock face**, **Timers on the clock** and **12-hour clock**; the wiki's
+  [clock display](docs/wiki/Light-ring.md#echo-dot-with-clock-the-clock-display) has them. Amazon's own display
+  service is stopped once Hassmic has the LED files.
+- **An Echo on the earlier matrix build keeps its choices:** on or off, brightness, adaptive brightness and the
+  24-hour clock carry over once to the clock's settings. The earlier **Matrix display** and **Matrix text** cards, the
+  matrix text entity and action, music titles, the uppercase option and the Assist replies are kept in Hassmic and are
+  being ported onto the new driver; they are not active in this build. `clock_show` covers temperatures, weather
+  icons and short text meanwhile.
+- **Fire OS 8349 stays the pinned build** (no upgrade assumed); existing 8349 installations update and roll back
+  exactly as before.
+
+## 2026-12-30 — Echo Shows: the date in a language of its own
+
+- **New setting "Date language"** (settings page, Screen › When idle): the language the screen writes the date in, apart
+  from "Language you speak". So the wake word can go by Spanish sounds, say, while the date is in Portuguese. The
+  default, "Same as Language you speak", leaves everything as it was. Suggested by giggio (issue #496), made by
+  sergiobuilds (#501).
+
+## 2026-12-30 — A guided setup for the Echo 4
+
+- **`scripts/setup.sh laser` goes through the whole install of an Echo 4 with you**, on Linux: gamer-firebreak and its USB
+  rules, the newest release's layer, the wiring, a try of the wires that writes nothing, the unlock, then your Wi-Fi and
+  settings. Until now it stopped and pointed to [the Echo 4's page](devices/laser/README.md#the-guided-setup).
+  It has run on two Echo 4s so far, the second without help; [its page](devices/laser/README.md#the-guided-setup) says what.
+- **When the unlock of an Echo 4, Echo Dot 5 (with or without clock) or Echo Dot 4 stops, the setup looks for the reason**: it tests the USB wires
+  with real amounts of data, and on the Echo 4 says when another Fire OS build is in the way, with the command that helps.
+  A backup that broke off no longer blocks the next try; it is moved aside. It also offers to keep the PC from putting USB
+  devices to sleep until it restarts.
+
+## 2026-12-30 — Kiosk Satellite's microphone on the Echo Show 5 and Echo Show 8
+
+- **An app plugin that talks, such as a doorbell's two-way talk, should now get the microphone on the Echo Show 5 (1st
+  and 2nd gen) and Echo Show 8 (1st gen)** while "Kiosk Satellite microphone" is on (issue #492). Until now Android
+  refused it there as long as the Echo listened for the wake word. Pick "Voice communication" in the plugin. This has not
+  been tried on an Echo yet: please say in the issue how it went. The Echo Show 8 (2nd gen) works as before.
+
+## 2026-12-30 — A guided setup for the Echo Dot 5 with clock
+
+- **`scripts/setup.sh cheesecake` goes through the install with you**, on Linux: the tools, this project's layer, the
+  wiring, a try of the wires that writes nothing, gamer-firebreak, then the Wi-Fi and your settings. It is new and has not
+  run on a real Echo yet: read [the model's page](devices/cheesecake/README.md) first, and please report how it went.
+- **The Echo Dot 5's guided setup now says to unplug the power and to tape over the pad right of the centre before you
+  solder**, as its page did already. On the Dot with clock that pad carries 12 V; on this one nobody has measured it.
+  The Echo Dot 4's says to unplug the power first too, and again when the wires do not answer and you go back to the joints.
+
+## 2026-12-30 — The ring can show that Home Assistant is away
+
+- **New setting "Show when Home Assistant is disconnected"** (settings page, Lights › Connection, off by default): the
+  ring pulses red once the Echo has had no connection to Home Assistant for a minute, and goes out as soon as it is
+  back. The Echo's other lights come first, and nothing shows while the microphones are off or in Do not disturb.
+- Its animation can be replaced: "No Home Assistant" under Light ring animations takes a design of your own.
+- On an Echo Show the light band pulses and the face says so, without waking a dark screen.
+
 ## 2026-12-30 — BLE Advertising Proxy: works on Echo Dot 3 hardware
 
 - **Fixed the BLE Advertising Proxy on older Bluetooth controllers.** The Echo Dot 3 refused non-connectable raw
@@ -21,6 +79,14 @@ What changed for people using the Echo, newest first. Details and measurements a
   control lights, fans and remotes that use Bluetooth advertising (FanLamp-compatible ones, for example); the lamp
   protocols stay in ha-ble-adv. The Bluetooth proxy, connected devices, Bluetooth audio, Assist, Music Assistant and
   updates keep working, and the new feature also works while the Bluetooth proxy is switched off.
+
+## 2026-12-29 — Interrupting a reply
+
+- **Say the wake word while the Echo answers and it keeps listening for your next request.** With ESPHome the
+  microphone could close again before you had a chance to speak. The same could happen after the action button cut a
+  reply, or when Home Assistant asked you a question back, also with the wake word detected in Home Assistant.
+- **Cancel a request with the button and ask again at once: the second request is no longer cut off.** With ESPHome this
+  happened when the first one was cancelled before Home Assistant had answered it.
 
 ## 2026-12-29 — Echo Shows: Alexa's timer and alarm tones are back
 
@@ -200,6 +266,27 @@ What changed for people using the Echo, newest first. Details and measurements a
   An answer that states none of these shows nothing and the clock stays. [Matrix display](docs/wiki/Matrix-display.md)
   in the wiki has the details and the limits.
 
+## 2026-12-26 — Echo Dot 5 with clock: a port, with its clock display
+
+- **The Echo Dot 5th gen with clock (2022, `cheesecake`) has a port.** It is the Echo Dot 5's hardware with a clock
+  display, and is installed the same way, with gamer-firebreak and this port's layer, `hassmic-cheesecake-overlay.zip`,
+  published in every release from now on ([its page](devices/cheesecake/README.md)). The port runs on three of them, by
+  their owners' reports, and calls itself "Echo Dot 5 with clock" and the end of its Wi-Fi address in Home Assistant
+  (their own builds said "Echo Dot 5": the action's name changes with it).
+  The released layer has not been tried on one yet, and the volume curve is not measured.
+- **The clock display shows the time and running timers, as Amazon's software does.** A timer counts down in minutes
+  and seconds once less than an hour is left. Until then the time stays, and a dot at the top right says that a timer
+  runs. While it rings, 00:00 fades out and in. Home Assistant and the settings page (Lights) get its
+  settings: on or off, brightness, automatic brightness, 12-hour clock and what it shows. An action, `clock_show`, puts a
+  short text on it, such as an outdoor temperature from an automation.
+- **Automatic brightness follows the room as a stock Echo's clock does.** A new setting on the settings page, "Darkest
+  level" (30 % by default), says how dark the clock may get at night. After a restart the clock shows dashes until its
+  time is set, in place of a wrong time.
+- **Echos without a screen keep their time zone over a restart.** Amazon's software forgets it at each start; the Echo now takes
+  the last one until Home Assistant gives it again.
+- **Amazon builds this Echo with one of three LED drivers.** All three are supported, but only one (AW21036) has been
+  tried. If your clock stays dark or shows Amazon's own clock, please open an issue with the log.
+
 ## 2026-12-26 — Nothing stops or ends early when the Echo's clock is corrected
 
 - **An Echo Dot has no battery for its clock**, so Home Assistant or a time server corrects it while everything runs.
@@ -232,6 +319,7 @@ What changed for people using the Echo, newest first. Details and measurements a
   talking, and the Echo dropped everything it said until the conversation was over; the button did not begin a new
   request either. Now the agent is told that the reply has ended, as after any other reply, the next one is heard, and
   the button begins its request at once. Without `-D` nothing changes.
+
 ## 2026-12-25 — Echo Show 8: pairing Echos with the volume buttons
 
 - **Holding both volume buttons for 2 seconds now pairs an Echo Show 8 (1st generation) too.** Nothing happened there

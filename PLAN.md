@@ -1708,6 +1708,26 @@ Run in this order. Each step says what it proves.
       that a subscribe follows at once (no request lost; needs a deadline the blocking readers do not have, and rests
       on HA keeping the run on the entity).  `fake_ha_esphome_buttons.py`: the abort told, the run's STT_START and its
       RUN_END after the next start dropped, the next run ended by its own events
+- [x] ESPHome, a reply interrupted (#493, 2026-12-29). Playback can end before Home Assistant sends the reply's
+      `RUN_END`. If the Echo has already asked for another run, that event closed its microphone and aborted the run.
+      `proto_esphome.c` remembers the outstanding end until it arrives or the new run starts. PC test
+      `fake_ha_esphome.py`: a wake word during a three-second reply, the old end before the new `RUN_START`, then live
+      microphone blocks. Also a streamed reply that asks a follow-up question. Before, both got a stop and an abort.
+      The same with `-w remote` (`fake_ha_remote_followup.py`: the reply over, a question back, the button; before, the
+      new run was stopped or a second one asked for). Until that end everything Home Assistant says is the old run's and
+      is dropped, an error and a question back too: its `_cancel_running_pipeline` waits for the old run's end before
+      the new one starts (read in 2026.12.0). Not tried on an Echo yet
+- [x] ESPHome, a run left before its `RUN_START` (2026-12-29, found in the review of #494). Cancelled, the next asked for
+      at once: the first one's late `RUN_START` ended the wait (`cancelled` 2) as if it were the second's, and its
+      `RUN_END` stopped the second (with `-w remote` its `STT_START` also set the ring listening). No event names its
+      run. Home Assistant 2026.12.0 (`assist_pipeline/run.py`): an aborted run sends `RUN_START`, its stages' starts and
+      `RUN_END`, or nothing if it had not begun. So `runs_left` counts the runs left unseen, and that many that end
+      without a word are dropped. Home Assistant also ends the current run like that, for an announcement
+      (`_cancel_running_pipeline`; with do not disturb nothing plays here): no `RUN_START` within 3 s of a dropped end
+      and it was the current run's (`tick`). The first version had no such limit and left `-w remote` deaf (its review).
+      Known limit: one of them that failed by
+      itself (an `ERROR` in the same moment) still passes for the new run's. PC tests `fake_ha_esphome_buttons.py`,
+      `fake_ha_remote_followup.py`. Not tried on an Echo yet
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on
@@ -4568,7 +4588,7 @@ Run in this order. Each step says what it proves.
       first, 2026-12-06 in its own micRaw, flattened above 50 and put even steps' 90 at mixer 50, 20 dB down, issue
       #388).
       Still the stand-in: donut, radar (mixer: a tone in micRaw per volume), crown, cronos, athena,
-      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli.
+      cupcake (tools/vol-curve.py; cupcake through a speaker on its line out), cannoli, cheesecake.
       Laser needed a path of its own: its own micRaw is not free to mixcap and a bare mixplay never drives its speaker
       (the mixer only runs the output while hassmic itself plays), so a dev-build tone hook played a multitone on
       hassmic's TTS/Music stream and an Echo Dot 2 ~10 cm away recorded it (micRaw), volume stepped with the keypad.
@@ -4889,6 +4909,14 @@ Run in this order. Each step says what it proves.
       the clock 59.3 s later, not at once; the drawer 60 s while out, held again closed; a paused music page dark 60 s
       after the last touch.  `service call power 12` answers `00000000 00000001` / `00000000` there, and a
       userActivity leaves a dark screen asleep.
+- [~] Echo Show: the date's language apart from the one spoken (2026-12-30, issue #496, PR #501).  Setting
+      `date_language` ("Date language", Screen > When idle; auto = as `speech_language`): screen.c's `lg` takes it
+      before `core_speech_language`; the aligner never reads it.  Its choices are lang.c's languages: no Japanese (no
+      kanji in Roboto).  Why: Portuguese has no aligner sounds (build.sh: MFA's model is a 2.0 one), and the reporter's
+      "Alexa" is found with Spanish ones (3 recordings: -90 to +100 ms of Pryon's end, with English ones about
+      -1170 ms), so "Language you speak" stood on Spanish and the date with it.  Checked on the PC:
+      `fake_screen_words.py`.  Open: seen on an Echo; whether Spanish sounds should be Portuguese's default (more
+      voices needed).
 - [~] Echo Show: the idle screen by Wi-Fi motion (2026-11-15, asked for: idle only after X minutes without motion,
       the screen on again when someone moves).  Settings `screen_motion_keep` ("Motion keeps the screen on") and
       `screen_motion_wake` ("Motion wakes the screen"), both off, in screen.c, listed where `wifimotion_present`, the
@@ -5095,9 +5123,17 @@ Run in this order. Each step says what it proves.
       The plugin's default "Automatic" tries CAMCORDER first and keeps what opens, so it fails here.  Done: setting
       `kiosk_mic` (settings.c, off by default, page only, not exported); main.sh `kiosk_perm`/`kiosk_perm_sync`
       grant or revoke RECORD_AUDIO from state/config (revoking ends the app).  Not done: the mechanism behind the
-      silent sources; the same on crown and checkers (Android 7.1.2, where audio_android.c's header expects a newer
-      recorder to take the input from an older one); the Voice pipeline's level and noise (a recording from
-      VOICE_COMMUNICATION next to hassmic's).
+      silent sources; the same on crown, cronos and checkers (Android 7.1.2: next entry); the Voice
+      pipeline's level and noise (a recording from VOICE_COMMUNICATION next to hassmic's).
+- [~] Kiosk Satellite's microphone on Android 7.1 (2026-12-30, issue #492, PR #504): on cronos a doorbell plugin's
+      VOICE_COMMUNICATION recorder never started (`AudioRecord: start() status -38`), refused by Fire OS's policy beside
+      hassmic's VOICE_RECOGNITION (startInput_fosExt_allowMultipleInputStreams, read in checkers' library; cronos' is
+      the same file, crown's differs in 16 bytes).  hassmic records on HOTWORD while `kiosk_mic` is on
+      (audio_android.c `hot_wanted`), not on athena, where the app records beside VOICE_RECOGNITION (above).  From the
+      firmware only: open, on a cronos, the plugin's talk with the wake word beside it, and the wake word on HOTWORD
+      over days.  A call of hassmic's own while the app records takes the assistant's microphone (`callmic_open`).
+      Where HOTWORD fails for the moment it is never given up while `kiosk_mic` is on: again after 10 s, from the third
+      failure in a row on after 20 s doubling to 10 min, at once where VOICE_RECOGNITION delivers nothing (the app records).
 - [x] Kiosk Satellite review fixes (2026-11-01, PR #76): `app/AmazonWebView` stays on checkers and cronos (the only provider;
       checkers had none); `kiosk_tick` replaces once-per-boot: install, reinstall and an ended app handled within 10 s
       (`mResumedActivity` is hassmic-home), one open a minute; `kiosk_camera` (off); `board.kiosk` instead of the band for the
@@ -7731,8 +7767,36 @@ them), and no Wi-Fi motion.
       the settings page on 28931 answering 200.  The daemon in `u:r:hassmic:s0` (uid 5100), plugrun in `su`, enforcing;
       at boot+130, 198 denials in all, none with hassmic's domain as source: 128 dbus-daemon searching hassmic's
       `/proc` entries, 16 `ifconfig`/`iwpriv` ioctls from su.  No `!!` line in that boot's log.
-- [ ] From the layer: a voice request, setup from a phone on a unit without a setup, the settings page's Amazon
-      downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
+- [ ] From the layer (voice works: the guided setup, below): setup from a phone on a unit without a setup, the
+      settings page's Amazon downloads, and `stock` after it; and on an Echo 4 never rooted before (its stock U-Boot starts the TWRP).
+- [x] **Guided setup** (2026-12-29): `devices/laser/setup.sh` on `scripts/lib/firebreak.sh`, the steps cannoli's and
+      brownie's setups share, with `unlock --check` before the unlock (on a laser it also rehearses the rescue move: the
+      loader's `reboot`, the watchdog, the preloader's window caught again).  The shared steps call the Echo by the model's
+      `SHORT` and say its `TOOLS_NOTE`, `CHECK_NOTE` and `CHECK_HINT`.  Checked with stand-ins (`make
+      unit-setup_firebreak`) and in a dry run.
+      **First run on an Echo 4** (2026-12-29, a live Debian 13, adb 34.0.5), on NS6571/6199, U-Boot 2019.04-g0a0a16d: check
+      passed, TWRP went to slot B, then "Recovery command failed or its response was truncated", adb offline.  The wires:
+      `Protocol error` in adb's log on an xHCI and an EHCI port, -71 at one enumeration; `echo` 25 of 25, longer reads
+      broken anywhere from 22 KB to 959 MB.  `boot_a` was not 8349's: `firebreak stock --device laser`, 8 of 8 in 4m04s,
+      booted.  The unlock again: the backup, one `cat` of 1 GB, broke off at 959 and at 90 MB, and the next try refused
+      ("incomplete backup exists").  Backup made by hand in 16 MB pieces, each hashed on the Echo and repeated when it
+      broke (one break), in gamer-firebreak's format; it took it, and unlock and install went through: hassmic
+      2026.12.29.135241, self test passed, on the Wi-Fi.  Also by hand: USB autosuspend off, firebreak's cache on a USB
+      stick, adb reconnected, a wifi.conf there from before.
+      From that run (stand-ins only, not on an Echo): `link_holds` (256 MB read back) with TWRP up before the unlock and
+      after a stop, `unlock_why` in place of `UNLOCK_HINT` (it blamed another build for the broken link), `backup_aside`.
+      Added after it: `usb_awake` (offers USB autosuspend off, by hand in that run), and an end to every adb call of the link
+      test.
+      **Second run, on another Echo 4** (2026-12-29, the same PC, setup at 65eb7383): through without help, 7 of 7, on 8349
+      already, so no `stock`.  The unlock step took 10m56s: the backup in one stream 182 s, the image 228 s (firebreak's
+      cache on a slow USB stick), slot A 87 s; no adb protocol errors.  The wires' try failed once, the USB cable not
+      plugged in, and passed when repeated.  hassmic 2026.12.29.170005, self test passed, on the Wi-Fi.  Set beforehand:
+      autosuspend off, a wifi.conf, sleep blocked.  Nothing stopped, so the link test, `unlock_why` and `backup_aside`
+      did not run.
+      Not yet: any of these on an Echo, `usb_awake`'s question, the Wi-Fi typed in, a layer built here.
+      **Voice, sound, volume, buttons, the ring and Home Assistant** tried by the owner of those units afterwards and
+      working (reported 2026-12-29).
+      Better in gamer-firebreak itself: a backup read in pieces, and one that broke off started over.
 
 ## Thread and Zigbee — 2026-11-27
 
@@ -8183,7 +8247,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
       boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
       kernel's.
-- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie, laser); `scripts/overlay.py`
+- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, cheesecake, brownie, laser); `scripts/overlay.py`
       takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
       `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
       `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
@@ -8286,6 +8350,113 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [ ] **On a Dot.**  The wake word from across a room and over loud music, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
       mSBC (cannoli's taken), Bluetooth audio, the recovery's download.
+
+## Cheesecake port — 2026-12-07
+
+See `devices/cheesecake/README.md`.  The Echo Dot 5 with clock (C4E8S3): cannoli's platform, storage and boot chain
+(`INSTALL=cannoli-ubi`, the layer) on Fire OS 8888, with a display of 107 dots on three LED driver chips.
+
+- [x] **On a clock Dot** (2026-12-07): voice, Home Assistant, the settings page, push updates, adb over Wi-Fi, the
+      display mapped dot by dot and drawn by `display.c`.  Two more owners report it running (PR #322).
+- [ ] **The released layer** (`hassmic-cheesecake-overlay.zip`) put on a clock Dot by `firebreak unlock --device cheesecake
+      --overlay`.
+- [ ] **Guided setup** (2026-12-30): `devices/cheesecake/setup.sh` on `scripts/lib/firebreak.sh`, with the 12 V warning
+      ahead of the wiring, `unlock --check` before the unlock (`step_check`, the library's now, brownie's before) and the
+      one-way upgrade of the launch firmware named before gamer-firebreak asks for it (`UNLOCK_NOTES`).  Checked with
+      stand-ins only (`make unit-setup_firebreak`).  Not yet: any run on a Dot; `--check` has run on no cheesecake.
+- [ ] **Not measured:** the volume curve (the Dot 2's stands in), Sendspin's latency (cannoli's value), Wi-Fi motion's
+      module loaded on the Echo.
+- [x] **The other two LED drivers** (2026-12-26, from the firmware): `board.display_chips` lists LP5036, IS31FL3246 and
+      AW21036 as stock's `led_display_config.json` does, display.c takes the one that is there, main.sh `display_frame`
+      gives its files.  The device trees' `frame-channel-map` of frame_0..2 is the same for all three, so one map does.
+      The level goes by stock's table (133 steps per driver and cover colour: frame value, brightness, global), where
+      display.c wrote 255 into the frame, a linear brightness and no global value before: at the top a Glacier
+      AW21036 now gets 175 of 255 a dot, stock's most.  Auto kept the light it had (15 % in the dark = level 61) until stock's curve, below.
+      Also: the timers read under core_lock, nothing locked over a fade, a failed write and another's writing written
+      again, displayd stopped only once hassmic has the files.  `make unit-display`.
+- [ ] **On clock Dots:** the time zone taken while running, by `tzset()` each second (jwtue's fix set TZ in the process and was
+      tried there; bionic's tzset reads persist.sys.timezone again when it changed, from the disassembly); the display on an LP5036 and on an IS31FL3246; stock's look (below); on the AW21036 whether the look every 5 s for another's writing ever finds one while displayd is
+      down ("something else wrote it" in the log once after the start is
+      displayd's own; "still written over" is not).
+- [x] **Another owner's clock Dots on this version** (2026-12-26, PR #322; which LED driver was not said): the time zone
+      found by itself, timers under and over an hour, the ringing, `clock_show` with text and every icon.  A photo of the
+      board: the nine pads as cannoli's, traced as `docs/img/src/cheesecake-pads.typ`.  A wrong time showed
+      after a restart until the Echo was further up: now dashes until `clock_synced()` and a zone
+      is set (30 s at most).  The Dots' init.puffin.rc empties persist.sys.timezone at every boot: `clock_zone_restore` hands
+      root the last one at the start, on every model.  Not tried on an Echo.
+- [x] **Auto brightness was much too bright in the dark** (same report; about 30 % asked for): the curve was the port
+      author's guess.  Now stock's, over a floor of the owner's (`clock_darkest`, 30; the look not tried on an Echo), from `displayd` (BrightnessManager, 0x3cf00 and 0x3d5c8): step =
+      ln(lux / 5) / (0.053 - 0.0002 x slider), cut to 0..132, the slider 50 until set (0.043); lux from the same HAL,
+      through a low pass that settles in 3 s.  In % of the table, stock (slider 50) against the guess: 5 lux and less 0 / 79 (61 at
+      0 lux), 10 lux 12 / 84, 50 lux 40 / 92, 100 lux 52 / 95, 300 lux 72 / 100; all of it from about 1500 lux.  With
+      auto off the slider is the step itself, x 1.32.
+- [x] **That version on the same owner's clock Dot** (AW21036, cover colour 2, 2026-12-26): dashes 45 s after plugging in, the
+      right time at 65 s; 30 % a good darkest level; less bright than before in a bright room, fine to that owner.  The case's screws
+      are T6, not cannoli's T8.
+- [x] **The time and timers as stock draws them** (2026-12-27; the owner above saw the other font; from `displayd` and
+      its files, not tried on an Echo): the font is `/system/etc/LEDSegmentConfig.json`, digits four dots wide (the "1" three); the colon in
+      the middle column, digits outward from it a column apart; the hour's 0 only in the 24-hour clock.  Timers: a countdown is
+      scheduled for the last 3599999 ms (0x254d6), drawn as minutes and seconds with two digits each (0x27554); no hours
+      anywhere, so `1h23` is gone.  The dot of LED 105 (`TimerIndicator`) is lit while a timer is counted, 106 is the alarms'.  Both were
+      the port's PM and AM: gone, stock has none.  Ringing: `00:00` as an animation without an end (0x27984, times at
+      0x117ee8): 416 ms lit, 617 fading out, 83 dark, 333 fading in, the fades linear in steps of 33 ms (`blendLocked`,
+      0x3fa20); on the digits' group alone (DisplayConfig.json), the timer's dot stays lit, a ringing timer counts until
+      its DeleteAlert.  `clock_show` text in the same font where it fits, else the
+      narrow one (`21.5°C`: 24 columns of 21).
+- [ ] **Stock's thermal limit** of the display (step 119 or 110 of 132 while the Echo is hot) is not done.
+
+## Cheesecake: fork port on 8349, upstream's display.c adopted (2026-12-30)
+
+Phase 2 of the fork's upstream integration (`integration/cheesecake-upstream`, merging upstream/main up to 65bd3a46,
+including PR #322 a5664046).  See `devices/cheesecake/README.md`.
+
+- [x] **One display driver.**  `devices/cheesecake/device.mk` builds `CLOCK_DISPLAY := src/hassmic/display.c` and
+      no `DISPLAYD`; `board.c` is upstream's (display_chips, speaker gain, call mic, music latency, SCO routes) plus
+      this fork's `privacy_enable`, without `.displayd`.  The fork's DisplayD backend (`displayd.c`,
+      `displayd_native.cpp`, `assistreply.c`, `DISPLAY_*` settings) stays in the tree and in the host tests
+      (`make unit-displayd`, `make unit-assistreply`, `tests/fake_web_displayd.py`) for the feature port; on the Echo
+      `displayd_present()` is 0, so only `display.c` writes the LED files.
+- [x] **Fire OS 8349 kept.**  `device.conf` keeps NS6575/8349, `INSTALL=cheesecake-ubi`, `ROLLBACK=/data/local/hassmic/rollback`,
+      `LAYER=1`; `kconfig` (only `CONFIG_LOCALVERSION` differs from 8888's), `Module.symvers` (8349's; 8888 adds one
+      `seq_puts`), `probe.md5` (PuffinApp's hash), `sepolicy.rules` (8349's), `stubs/`, `prepare.sh`, `boot.sh` and
+      `hassmic.rc` are the fork's.  Added: `DISPLAY_LEDS`, `DISPLAY_SERVICE=displayd`.  Checked in the 8349 stock
+      image (`cheesecake-parts-8349/system.img`): `led_display_config.json`, `LEDSegmentConfig.json`,
+      `init.displayd.rc` and `DisplayConfig.json` are byte-identical to 8888's; 8349's boot.img carries the same
+      lp5036/is31fl3246/aw21036 nodes with `frame-channel-map`.
+- [x] **Settings migration.**  `settings_load` carries `display_on` -> `clock_display`, `display_brightness` ->
+      `clock_brightness`, `display_adaptive_brightness` -> `clock_auto_brightness`, `display_clock_24h` ->
+      `!clock_12h` once (new keys win); `settings_write` keeps the fork's `display_*` values in `state/config`
+      while they have no replacement.  `tests/fake_ha_clock_migrate.py` (run.py `clock-migrate`).
+      HA entity names change for the migrated four (old `matrix_display*` entities unlisted; new `clock_*` listed).
+- [x] **OTA/boot/rollback of existing 8349 installs unchanged**: `INSTALL=cheesecake-ubi`, `ota/factory`/`ota/current`
+      under `/data/local/hassmic`, `promote_data_factory`, prepare.sh's rollback; `main.sh` gained upstream's
+      `display_frame`/`displayd_watch` beside it and `runas` adds `LED_GID` for `DISPLAY_LEDS`; `alexa-on.sh` starts
+      `displayd` again.  `tests/unit/cheesecake_ota_test.sh` (`make unit-cheesecake_ota`) runs promotion and rollback
+      against the old layout and holds the wiring.
+- [x] **Overlay test with a fork's release key** (pre-existing failure): `tests/overlay_test.py` reads RELEASE_PUB as
+      `device.sh release_load` does (`keys/release.conf`, `secrets/fork.conf` over it); the pack assertions use that key
+      and `overlay.release_pub()` is checked against it, with `keys/release.pub` when no fork config overrides it.
+- [ ] **Port pending (Phase 3):** music titles (Sendspin/AVRCP) and the pause mark, scrolling text (`matrix_display_text`,
+      `/api/display/text`), uppercase, the volume level, Assist reply parsing (temperature, icon, high/low, percent) onto
+      `display.c`'s canvas/font (stock's `LEDSegmentConfig.json` glyphs), and their HA entities/actions again.
+- [ ] **On an 8349 Echo:** `display.c` (upstream ran it on 8888 units) and the migrated settings, not yet run here.
+
+**Merge conflicts (25 files), resolved semantically:**  `CHANGELOG.md` (both sides' entries, newest first, plus the
+entry of this change); `Makefile` (source and test lists as the union: `$(CLOCK_DISPLAY)`, `media_ca.c`, `bleadv.c`,
+`displayd.c`, `assistreply.c`, `display` test); `README.md`, `devices/README.md`, `devices/MODELS.md` (one cheesecake
+row each, this fork's 8349 status); `.github/workflows/build.yml` (model matrix: one cheesecake entry, four layers,
+one release note); `scripts/content-id.sh`/`overlay.py` (this fork's cheesecake wording); `docs/plugins.md`
+(`cheesecake-ubi` row beside upstream's `cannoli-ubi`/`laser-emmc`); `scripts/device/alexa-on.sh` (this fork's service
+state restore + `$DISPLAY_SERVICE`); `tests/overlay_test.py` (this fork's 8349 case, and the fork release key fix);
+`tests/run.py` (test lists and durations union); `web/app.js` (Lights: `offline_ring`, `Clock display` card, the old
+`Matrix display` card hidden while its settings are not present); `src/hassmic/settings.c` (enum union: upstream's
+`OFFLINE_RING`/`CLOCK_*`/`DATE_LANG` + this fork's `DISPLAY_*`, `BLE_ADV`); `src/hassmic/proto_esphome.c` (keys and
+entities of both `KEY_CLOCK_*` and `KEY_DISPLAY_*`; the reply's `EV_RUN_START` resets both `stt_said` and upstream's
+`left_until`); `devices/cheesecake/*` (this fork's 8349 `Module.symvers`, `kconfig`, `probe.md5`, `sepolicy.rules`,
+`prepare.sh`, `hassmic.rc`, `stubs/`; upstream's `board.c` + this fork's `privacy_enable`, `device.mk` with
+`CLOCK_DISPLAY`/`NATIVE_AUDIO_LIPC`, `device.conf` with `DISPLAY_LEDS`/`DISPLAY_SERVICE`, the merged README).
+Upstream's `devices/cheesecake/setup.sh` and the wiki's links to the merged README stay (guided setup on
+`scripts/lib/firebreak.sh`, which works with this fork's layer flow).
 
 ## The reset by the button switched off (issue #429, 2026-12-25)
 
@@ -8410,3 +8581,17 @@ it without `core_lock`: a setting that is on could read as off meanwhile, and `s
 was gone, a NULL it did not expect. Never seen on an Echo. Now every asker gets a copy of a finished list.
 `make unit-settings_index` on a PC, four threads and the colour coming and going 1000 times: the old code missed a
 setting that is there at 4-7 % of the looks, the new one at none.
+
+## The ring while Home Assistant is away (2026-12-30, discussion #498)
+
+- [x] Setting `offline_ring` (off, exported, page only): stock's `anim_start_error_looping` after 60 s without a voice
+      assistant link (`main.c` `offline_tick`, every 200 ms; `HASSMIC_OFFLINE_MS` for tests).  In the firmware and the
+      layer config of all eight models with an LED ring or LED unpacked here; stock's `uxconfig.json` (donut) plays it with the
+      "cannot connect" prompt.  Three red pulses in 2.3 s, 0x28 to 0xFF, never dark.
+- [x] Taken off before any other pattern of the Echo's own and put back after it (`led()`, `led_mu`): the layers would
+      mix.  Slot `offline`, last in both `ring_slots`; the band draws it (`P_OFFLINE`), the face has its words, neither
+      wakes the screen or holds off its clock.
+- [ ] Not seen on an Echo yet, neither a ring nor a Show.  On a Show also measure the band's CPU time: it draws at 60
+      frames a second for the whole outage, with the screen dark too (as `setup-mode` does).
+- [ ] `tests/fake_ha_offline_ring.py` does not cover Home Assistant's light coming back, a design in the slot, or
+      Wyoming (tried by hand in review, they work).

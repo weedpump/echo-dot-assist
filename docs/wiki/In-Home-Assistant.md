@@ -32,14 +32,15 @@ part they need, as the table says).
 | **Wake sound** | A select: Off, On or Automatic (no tone when you go straight on after the wake word). Off keeps the sound you chose. See [The wake sound](Talking-to-your-Echo.md#the-wake-sound). It was a switch until 2026-12-07. |
 | **Equalizer** (bass, mid, treble) | −6 to +6 dB each. Amazon's own equalizer, on everything the Echo plays. |
 | **LED auto brightness**, **LED brightness** | Setting a level holds the ring at that level and switches auto brightness off. On an Echo Show: the brightness of the light band, with no automatic. |
+| **Clock display**, **Clock brightness**, **Clock auto brightness**, **Clock face**, **12-hour clock**, **Timers on the clock**, the action `clock_show` | Echo Dot with clock only: what its display shows and how bright it is. See [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display). |
 | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment** | Echo Show only: the screen's backlight. See [Echo Show](Echo-Show.md#brightness). |
 | **Timer ringing**, **Ringing timers** | On from a timer's end until its ring is over; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
 | **Stop ringing** | A button: ends a ringing timer and nothing else. |
 | **Next timer**, **Next timer name**, **Next timer length** | The running timer that ends first: when it ends (a timestamp), its name, and the length it was set for (in seconds). Unknown while no timer runs. |
 | **Button** | An event for each press and each 1-second hold of the action button and the volume buttons. See [Buttons](Buttons.md). |
 | **Light ring** | A light: colour, brightness, effects. The Echo's own lights (listening, mute, timers) always go first. See [Light ring](Light-ring.md). |
-| **Matrix display**, **Adaptive display brightness**, **Display brightness**, **24-hour clock**, **Uppercase display text**, **Show Assist replies** | The Echo Dot 5 with clock only: the matrix's switches and the two number settings, as on the Lights page. See [Matrix display](Matrix-display.md#the-lights-page). |
-| **Matrix text**, **Display text timeout** | A text entity (up to 255 bytes of UTF-8) and the action `matrix_display_text` (`text`), which show text on the matrix for the timeout; 0 lets DisplayD calculate it. See [Matrix display](Matrix-display.md#the-lights-page). |
+| **Matrix display**, **Adaptive display brightness**, **Display brightness**, **24-hour clock**, **Uppercase display text**, **Show Assist replies** | The Echo Dot 5 with clock only, from the earlier DisplayD-based matrix build; not listed while the daemon's own clock driver runs, and being ported onto it. See [Matrix display](Matrix-display.md). |
+| **Matrix text**, **Display text timeout** | From the earlier DisplayD-based matrix build: a text entity (up to 255 bytes of UTF-8) and the action `matrix_display_text` (`text`); not listed while the daemon's own clock driver runs. Use `clock_show` meanwhile ([Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)). |
 | **Light ring fill**, **Light ring rotation**, the action `light_ring_leds` | A share of the ring lit (a timer's progress, a battery), where it starts, and each LED its own colour. On the Echos with a ring, once the Echo has its LED-by-LED animations installed, or with Light ring live on. See [Light ring](Light-ring.md#a-share-of-the-ring-fill). |
 | **Firmware** | An update entity. See [Updates](Updates.md). |
 | **Identify**, **Restart**, **Factory reset** | Buttons. Identify makes the Echo show itself (a rainbow on the ring and a sound). Restart reboots the Echo. Factory reset: see [Reset and undo](Reset-and-undo.md#factory-reset). |
@@ -75,8 +76,8 @@ A feature only shows on Echos that can do it: the table says which.
 | **Light sensor** | off | "Illuminance". See [Sensors](Sensors.md#light-sensor). |
 | **Wi-Fi signal** | off | "Wi-Fi signal", a diagnostic entity. See [Sensors](Sensors.md#wi-fi-signal). |
 | **Ultrasound motion** (Echo 4, Echo Dot 4 and 5) | off | A motion sensor, its range and sensitivity. See [Sensors](Sensors.md#ultrasound-motion). |
-| **Ambient temperature** (Echo 4, Echo Dot 5) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
-| **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
+| **Ambient temperature** (Echo 4, Echo Dot 5 with or without clock) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
+| **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5, with or without clock) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
 | **Bluetooth proxy** | on | No entities: Home Assistant's Bluetooth scanner for this Echo. See [below](#bluetooth-proxy). |
 | **BLE Advertising Proxy** | off | "ble_adv_proxy_name", the actions `setup_svc_v0`, `adv_svc` and `adv_svc_v1`, and raw advertisement events for [ha-ble-adv](https://github.com/NicoIIT/ha-ble-adv). See [below](#ble-advertising-proxy). |
 | **Bluetooth audio from phones** (Music & Bluetooth page) | on | "Bluetooth pairing" and the button "Disconnect phones". See [Music from a phone](Music-from-a-phone.md). |
