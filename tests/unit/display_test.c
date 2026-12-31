@@ -4,6 +4,7 @@
 #include "../../src/hassmic/board.h"
 #include "../../src/hassmic/core.h"
 #include "../../src/hassmic/clock.h"
+#include "../../src/hassmic/assistreply.h"
 #include "../../src/hassmic/display.h"
 #include "../../src/hassmic/displaytext.h"
 #include "../../src/hassmic/ringlive.h"
@@ -615,6 +616,69 @@ static void scroll_timing(void)
     display_font_free(&tfont);
 }
 
+static void assist(void)
+{
+    char e[80]; const char *fact = "\xe2\x98\x80 12\xc2\xb0" "C";      /* ☀ 12°C */
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    check(!tfont_load(), "assist: the glyph map loads");
+    display_auto(0); display_timers(0);
+    display_start();
+    check(until(settled, 3000) && !dark(), "assist: the face first");
+
+    /* assist_reply_render through display.c (the extraction is assistreply_test.c's): the fact shows and clears */
+    check(assist_reply_render("Die Temperatur betr\xc3\xa4gt 21 Grad.", NULL) == 1 && wait_canvas("21\xc2\xb0" "C", 0, 0, 2500),
+          "assist_reply_render: 21°C through display.c");
+    display_assist_clear();
+    check(wait_away("21\xc2\xb0" "C", 0, 2500), "assist_reply_render fact cleared");
+    check(assist_reply_render("Ich habe das Licht eingeschaltet.", NULL) == 0, "assist_reply_render: no fact shows nothing");
+    check(assist_reply_render("Zwischen 3 und 12 Grad, sonnig.", NULL) == 1 && wait_scroll("\xe2\x98\x80 \xe2\x86\x91" "12\xc2\xb0" "C \xe2\x86\x93" "3\xc2\xb0" "C", 0, 2500),
+          "assist_reply_render: sunny high and low through display.c");
+    display_assist_clear();
+    check(wait_away("\xe2\x98\x80 \xe2\x86\x91" "12\xc2\xb0" "C \xe2\x86\x93" "3\xc2\xb0" "C", 0, 2500), "pair cleared");
+
+    /* the reply's fact: 45% fits centred, the symbol with its temperature scrolls with normal glyph gaps */
+    check(display_assist_show("45%", 3) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% drawn centred");
+    check(display_assist_show(fact, 3) == 0 && wait_scroll(fact, 0, 2500), "assist: ☀ 12°C scrolls");
+    /* held until cleared (-1): stays past a timeout's time, scrolls on */
+    check(display_assist_show(fact, -1) == 0 && wait_scroll(fact, 0, 2500), "assist: held ☀ 12°C shown");
+    usleep(1500000);
+    check(settled() && canvas_some_shift(fact, 0), "assist: held fact still shown after 1.5 s");
+    display_assist_clear();
+    check(wait_away(fact, 0, 2500), "assist: clear takes the held fact away");
+    display_assist_clear();
+    /* a timeout of its own returns to the face, and clear takes it away at once */
+    check(display_assist_show("45%", 2) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% for 2 s");
+    check(wait_away("45%", 0, 4000), "assist: gone after its 2 s");
+    check(display_assist_show("45%", 30) == 0 && wait_canvas("45%", 0, 0, 2000), "assist: 45% for 30 s");
+    display_assist_clear();
+    check(wait_away("45%", 0, 2500), "assist: clear takes only its own fact away");
+
+    /* a manual text replaced by a reply, or the reply by a manual text: clear touches only the reply's */
+    check(!display_text_show("HI", 30, 0) && wait_canvas("HI", 0, 0, 2000), "manual text shown");
+    check(display_assist_show("45%", 30) == 0 && wait_canvas("45%", 0, 0, 2000), "reply replaces the manual text");
+    display_assist_clear(); check(wait_away("45%", 0, 2500), "cleared: nothing beneath returns");
+    check(!display_text_show("HI", 30, 0) && wait_canvas("HI", 0, 0, 2000), "manual text again");
+    check(display_assist_show("45%", 30) == 0 && wait_canvas("45%", 0, 0, 2000), "reply replaces it");
+    check(!display_text_show("AB", 30, 0) && wait_canvas("AB", 0, 0, 2000), "a manual text replaces the reply");
+    display_assist_clear(); usleep(400000);
+    check(settled() && canvas_is("AB", 0, 0), "assist clear leaves a manual text alone");
+
+    /* timers and clock_show's hold stay above the reply */
+    display_timers(1);
+    pthread_mutex_lock(&core_lock); running = 1; left = 64500; pthread_mutex_unlock(&core_lock);
+    usleep(1000000);
+    check(settled() && !canvas_is("AB", 0, 0), "assist: a running timer is above");
+    pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
+    display_timers(0);
+    check(!display_show("8", 2, e, sizeof e) && wait_canvas("8", 0, 0, 1500), "assist: clock_show's hold is above");
+    check(wait_canvas("AB", 0, 0, 3500), "assist: the text below returns after the hold");
+    /* empty and invalid facts refused */
+    check(display_assist_show("", 2) == -1 && display_assist_show("\xff", 2) == -1
+          && display_assist_show("45%", -2) == -1, "assist: empty, invalid and timeout -2 refused");
+    display_font_free(&tfont);
+}
+
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 static volatile int hammer_done;
 static void *hammer(void *arg)
@@ -622,7 +686,7 @@ static void *hammer(void *arg)
     int id = (int)(intptr_t)arg;
     char e[80];
     while (!hammer_done) {
-        if (id == 0) { display_text_show("Caf\xc3\xa9 \xe2\x98\x81", 2, 0); }
+        if (id == 0) { display_text_show("Caf\xc3\xa9 \xe2\x98\x81", 2, 0); display_assist_show("45%", 1); }
         else if (id == 1) { display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1); display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "b");
                             display_music_playing(DISPLAY_MUSIC_A2DP, 1); display_music_title(DISPLAY_MUSIC_A2DP, "c", "d"); }
         else if (id == 2) { display_uppercase(id & 1); display_scroll_speed(1 + (int)(mono_ms() % 20)); }
@@ -644,7 +708,7 @@ static void concurrent(void)
     hammer_done = 1;
     for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
     display_shutdown();
-    check(dark(), "after concurrent texts, music and settings: dark at the end");
+    check(dark(), "after concurrent texts, music, Assist and settings: dark at the end");
     display_font_free(&tfont);
 }
 
@@ -688,6 +752,7 @@ int main(void)
     echo(texts, "aw21036", "device/whitebalance", NULL);
     echo(music, "aw21036", "device/whitebalance", NULL);
     echo(scroll_timing, "aw21036", "device/whitebalance", NULL);
+    echo(assist, "aw21036", "device/whitebalance", NULL);
     echo(concurrent, "aw21036", "device/whitebalance", NULL);
     for (int st; wait(&st) > 0; ) fails += WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     char c[100]; snprintf(c, sizeof c, "rm -rf %s", dir); if (system(c)) fails++;

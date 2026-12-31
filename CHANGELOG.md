@@ -7,7 +7,8 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Matrix display:** the clock display now shows free text from the settings page or Home Assistant
   (`matrix_display_text`) and music titles from Music Assistant and Bluetooth. Text that fits is shown still; wider
   text and titles scroll at the new **Scroll speed** setting. **Uppercase music titles** uppercases artist and
-  track names only. See [Matrix display](docs/wiki/Matrix-display.md).
+  track names only. **Show Assist replies** shows a temperature with weather, a high/low pair or a humidity/battery
+  level while the Assist reply plays. See [Matrix display](docs/wiki/Matrix-display.md).
 
 ## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
 

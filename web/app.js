@@ -230,7 +230,7 @@ const LAYOUT = {
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press', 'button_reset'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Connection', 'offline_ring'], ['Clock display', 'clock_display', 'clock_auto_brightness', 'clock_darkest', 'clock_brightness', 'clock_face', 'clock_12h', 'clock_timers'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS],
-    ['Matrix display', 'display_uppercase', 'display_scroll_speed']],
+    ['Matrix display', 'display_uppercase', 'display_assist_replies', 'display_scroll_speed']],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
@@ -239,6 +239,7 @@ const HELP = {
   display_text_timeout: { ha: true, help: 'How long manually submitted text is displayed. Set to 0 for automatic timing.' },
   display_uppercase: { ha: true, help: 'Show artist and track names in uppercase. Manually entered text is unchanged.' },
   display_scroll_speed: { ha: true, help: 'Scrolling speed for text and music titles that exceed the display width.' },
+  display_assist_replies: { ha: true, help: 'Show supported values from German and English Assist replies, such as temperature, weather, humidity and battery level.' },
   mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
   noise_reduction: { help: 'Takes steady background noise (fans, traffic, the dishwasher) out of what speech-to-text hears, by up to 6, 9 or 12 dB. The wake word always gets the untouched sound. Try it if commands fail in a noisy room.' },
   wake_sound: { ha: true, help: 'A tone when the Echo starts listening. Automatic plays it only when you pause after the wake word: go straight on and there is no tone, so none of its echo reaches speech-to-text; wait, and it comes about a second after the word while the Echo listens on. Speak very quietly and it may play over you, but nothing is cut off. The action button and follow-up questions keep their tone. Off keeps the sound you chose: on again, yours or Alexa\'s plays as before.' },
@@ -547,6 +548,7 @@ const SUB = {
   clock_timers: 'A timer counts its last hour down in place of the time',
   display_text_timeout: 'How long manually submitted text stays; 0 is automatic',
   display_uppercase: 'Artist and track names in uppercase',
+  display_assist_replies: 'Supported facts from Assist replies',
   display_scroll_speed: 'Scroll speed for wide text and music titles',
   screen_brightness_auto: 'Follows the room\'s light, as on a stock Echo Show',
   screen_brightness: 'The level with adaptive brightness off',
