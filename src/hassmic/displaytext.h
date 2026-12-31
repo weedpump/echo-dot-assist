@@ -43,13 +43,13 @@ void display_font_free(struct display_font *f);
 int display_font_builtin(struct display_font *f);
 const struct display_glyph *display_font_glyph(const struct display_font *f, uint32_t cp);
 
-/* UTF-8: strict validation (no overlong, no surrogates, nothing past U+10FFFF), as displayd_text_valid always did:
- * at most 255 bytes, no control bytes but '\n'.  *bytes gets the length.  1 valid, 0 not */
+/* UTF-8: strict validation (no overlong, no surrogates, nothing past U+10FFFF), at most 255 bytes, no control
+ * bytes but '\n'.  *bytes gets the length.  1 valid, 0 not */
 int display_utf8_valid(const char *s, size_t *bytes);
 /* Decodes the next code point: the bytes taken (>= 1), 0 at the end, -1 malformed */
 int display_utf8_next(const char **p, const char *end, uint32_t *cp);
 /* Auto-generated text in capitals: ASCII and Latin-1 lower case with a capital glyph in the map, ß -> "SS", ÿ -> Ÿ;
- * everything else unchanged (displayd_upper's rules).  Length written (bytes), or -1 when out is too small */
+ * everything else unchanged.  Length written (bytes), or -1 when out is too small */
 int display_upper(char *out, size_t outsz, const char *in);
 
 /* Lays TEXT out in F: 0 ok, -1 when the text is not UTF-8, too long or has more glyphs than a line holds.

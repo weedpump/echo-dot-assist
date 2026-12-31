@@ -28,6 +28,10 @@ What changed for people using the Echo, newest first. Details and measurements a
   title's time and it finishes its pass afterwards.
 - A cancelled Assist request, a failed one or a new request takes a reply's fact away at once; a manual text is never
   taken away by that. Fire OS 8349, the updates, rollback and signing are unchanged.
+- **The old DisplayD backend is gone:** the retired adapter, its native C++ bridge, build switches, stubs, entities,
+  settings and tests were removed after the hardware acceptance. The new clock driver keeps all display features,
+  carries the old switch, brightness, adaptive and 24-hour settings over to the `clock_*` settings once, and keeps
+  `LEDSegmentConfig.json` and `display-map.sh` for the glyph map. BLE Advertising Proxy is unchanged.
 
 ## 2026-12-30 — Echo Dot 5 with clock: its own clock display, and the merged port on Fire OS 8349
 

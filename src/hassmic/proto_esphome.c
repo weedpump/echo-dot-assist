@@ -95,7 +95,6 @@
 #include "ring.h"
 #include "ringlive.h"
 #include "screen.h"
-#include "displayd.h"
 #include "assistreply.h"
 #include "board.h"
 #include "core.h"
@@ -195,7 +194,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
-       KEY_DISPLAY_ON, KEY_DISPLAY_ADAPTIVE, KEY_DISPLAY_LEVEL, KEY_DISPLAY_TEXT_TIMEOUT, KEY_DISPLAY_RENDER_TEXT, KEY_DISPLAY_CLOCK_24H,
+       KEY_DISPLAY_TEXT_TIMEOUT, KEY_DISPLAY_RENDER_TEXT,
        KEY_PRIVACY_ENGAGE, KEY_DISPLAY_UPPERCASE, KEY_DISPLAY_ASSIST_REPLIES, KEY_BT_LEAVE,
        /* BLE advertising proxy (ha-ble-adv) */
        KEY_BLE_ADV_NAME, KEY_BLE_ADV_SETUP, KEY_BLE_ADV_SVC, KEY_BLE_ADV_SVC_V1,
@@ -253,7 +252,7 @@ static int stt_run;                     /* lock held: the run asked for starts a
                                          * request begins at its RUN_START, not at a WAKE_WORD_END it never gets */
 static char tts_url[HTTP_URL_MAX];      /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
-static char display_text[256];          /* last text sent to DisplayD; Home Assistant's text entity state */
+static char display_text[256];          /* last manual matrix text; Home Assistant's text entity state */
 static int assist_shown;                /* lock held: an Assist reply's fact is held until its playback ends */
 static char stt_said[1024];             /* lock held: what was asked this run (EV_STT_END's text), for the Assist
                                          * reply's reading (assistreply.c): a bare "45 Prozent" only means a battery
@@ -694,7 +693,7 @@ static void send_setting(int key)       /* lock held */
         pb_fixed32(&t, 1, key); pb_str(&t, 2, names); send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_NEXT_TIMER: case KEY_NEXT_TIMER_NAME: {    /* unknown while none runs (paused ones do not) */
         PB(t, 128); char tname[64], end[32] = ""; long long left; int on = core_timer_next(tname, sizeof tname, NULL, &left);
-        if (on && key == KEY_NEXT_TIMER) { timer_end_text(end, sizeof end, left); displayd_timer_set(left); }
+        if (on && key == KEY_NEXT_TIMER) timer_end_text(end, sizeof end, left);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, !on ? "" : key == KEY_NEXT_TIMER ? end : tname); pb_uint(&t, 3, !on);
         send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_NEXT_TIMER_LENGTH: { unsigned total = 0; int on = core_timer_next(NULL, 0, &total, NULL);
@@ -745,12 +744,8 @@ static void send_setting(int key)       /* lock held */
     case KEY_SCR_LEVEL: case KEY_SCR_ADJUST:
         pb_float(&b, 2, settings_get(settings_find(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust")));
         send_state(NUMBER_STATE, &b); break;
-    case KEY_DISPLAY_ON: pb_uint(&b, 2, settings_get(settings_find("display_on"))); send_state(SWITCH_STATE, &b); break;
-    case KEY_DISPLAY_ADAPTIVE: pb_uint(&b, 2, settings_get(settings_find("display_adaptive_brightness"))); send_state(SWITCH_STATE, &b); break;
-    case KEY_DISPLAY_LEVEL: pb_float(&b, 2, settings_get(settings_find("display_brightness"))); send_state(NUMBER_STATE, &b); break;
     case KEY_DISPLAY_TEXT_TIMEOUT: pb_float(&b, 2, settings_get(settings_find("display_text_timeout"))); send_state(NUMBER_STATE, &b); break;
     case KEY_DISPLAY_RENDER_TEXT: { PB(t, 320); pb_fixed32(&t, 1, key); pb_str(&t, 2, display_text); send_state(TEXT_STATE, &t); } break;
-    case KEY_DISPLAY_CLOCK_24H: pb_uint(&b, 2, settings_get(settings_find("display_clock_24h"))); send_state(SWITCH_STATE, &b); break;
     case KEY_DISPLAY_UPPERCASE: pb_uint(&b, 2, settings_get(settings_find("display_uppercase"))); send_state(SWITCH_STATE, &b); break;
     case KEY_DISPLAY_ASSIST_REPLIES: pb_uint(&b, 2, settings_get(settings_find("display_assist_replies"))); send_state(SWITCH_STATE, &b); break;
     case KEY_DISPLAY_SCROLL_SPEED: pb_float(&b, 2, settings_get(settings_find("display_scroll_speed"))); send_state(NUMBER_STATE, &b); break;
@@ -861,7 +856,7 @@ static void send_light_states(void)     /* lock held */
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
     send_setting(KEY_LIVE_DESIGN);
     send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST);
-    send_setting(KEY_DISPLAY_ON); send_setting(KEY_DISPLAY_ADAPTIVE); send_setting(KEY_DISPLAY_LEVEL); send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_CLOCK_24H); send_setting(KEY_DISPLAY_UPPERCASE); send_setting(KEY_DISPLAY_ASSIST_REPLIES); send_setting(KEY_DISPLAY_SCROLL_SPEED);
+    send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_UPPERCASE); send_setting(KEY_DISPLAY_ASSIST_REPLIES); send_setting(KEY_DISPLAY_SCROLL_SPEED);
 }
 
 static void send_light_entities(void)
@@ -972,19 +967,7 @@ static void send_light_entities(void)
           pb_str(&b, 3, "Adaptive brightness adjustment"); pb_str(&b, 5, "mdi:brightness-percent"); pb_float(&b, 6, -100);
           pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
     }
-    /* the retired DisplayD backend's switches and brightness (PC tests only: the Echo's clock_* replace them) */
-    if (listed(KEY_DISPLAY_ON)) {
-        { PB(b, 160); pb_str(&b, 1, "matrix_display"); pb_fixed32(&b, 2, KEY_DISPLAY_ON); pb_str(&b, 3, "Matrix display");
-          pb_str(&b, 5, "mdi:monitor-shimmer"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
-        { PB(b, 160); pb_str(&b, 1, "matrix_display_adaptive_brightness"); pb_fixed32(&b, 2, KEY_DISPLAY_ADAPTIVE); pb_str(&b, 3, "Adaptive display brightness");
-          pb_str(&b, 5, "mdi:brightness-auto"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
-        { PB(b, 160); pb_str(&b, 1, "matrix_display_24_hour_clock"); pb_fixed32(&b, 2, KEY_DISPLAY_CLOCK_24H); pb_str(&b, 3, "24-hour clock");
-          pb_str(&b, 5, "mdi:clock-time-four-outline"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
-        { PB(b, 160); pb_str(&b, 1, "matrix_display_brightness"); pb_fixed32(&b, 2, KEY_DISPLAY_LEVEL); pb_str(&b, 3, "Display brightness");
-          pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 1); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
-          pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
-    }
-    /* the matrix's free text: this fork's three settings, the text entity and the action (same ids as before) */
+    /* the matrix's free text: this fork's settings, the text entity and the action (same ids as before) */
     if (listed(KEY_DISPLAY_UPPERCASE)) {
         { PB(b, 160); pb_str(&b, 1, "matrix_display_uppercase"); pb_fixed32(&b, 2, KEY_DISPLAY_UPPERCASE); pb_str(&b, 3, "Uppercase display text");
           pb_str(&b, 5, "mdi:format-letter-case"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
@@ -1050,11 +1033,9 @@ static int listed(int key)
     case KEY_CLOCK_MODE: case KEY_CLOCK_TIMERS: case KEY_CLOCK_12H: case KEY_CLOCK_SHOW: return display_present();
     case KEY_CLOCK_AUTO: return display_present();
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
-    case KEY_DISPLAY_ON: case KEY_DISPLAY_ADAPTIVE: case KEY_DISPLAY_LEVEL: case KEY_DISPLAY_CLOCK_24H:
-        return settings_find("display_on") != NULL;                 /* retired DisplayD backend (PC tests); clock_* on the Echo */
     case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_UPPERCASE: case KEY_DISPLAY_ASSIST_REPLIES:
-        return settings_find("display_uppercase") != NULL;          /* display.c's free text, or the DisplayD stand-in */
-    case KEY_DISPLAY_SCROLL_SPEED: return settings_find("display_scroll_speed") != NULL;   /* display.c only */
+        return settings_find("display_uppercase") != NULL;          /* display.c's free text */
+    case KEY_DISPLAY_SCROLL_SPEED: return settings_find("display_scroll_speed") != NULL;
     case KEY_PRIVACY_ENGAGE: return board.privacy_enable != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
@@ -1510,16 +1491,14 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         snprintf(v, sizeof v, "%d", n < lo ? lo : n > 100 ? 100 : n);
         settings_set(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust", v, e, sizeof e); return;
     }
-    else if (type == SWITCH_COMMAND && (key == KEY_DISPLAY_ON || key == KEY_DISPLAY_ADAPTIVE || key == KEY_DISPLAY_CLOCK_24H || key == KEY_DISPLAY_UPPERCASE || key == KEY_DISPLAY_ASSIST_REPLIES) && listed(key)) {
-        const char *name = key == KEY_DISPLAY_ON ? "display_on" : key == KEY_DISPLAY_ADAPTIVE ? "display_adaptive_brightness" :
-                           key == KEY_DISPLAY_CLOCK_24H ? "display_clock_24h" : key == KEY_DISPLAY_UPPERCASE ? "display_uppercase" :
-                           "display_assist_replies";
+    else if (type == SWITCH_COMMAND && (key == KEY_DISPLAY_UPPERCASE || key == KEY_DISPLAY_ASSIST_REPLIES) && listed(key)) {
+        const char *name = key == KEY_DISPLAY_UPPERCASE ? "display_uppercase" : "display_assist_replies";
         char e[100]; settings_set(name, on ? "on" : "off", e, sizeof e); return;
     }
-    else if (type == NUMBER_COMMAND && (key == KEY_DISPLAY_LEVEL || key == KEY_DISPLAY_TEXT_TIMEOUT) && listed(key)) {
-        char v[8], e[100]; int lo = key == KEY_DISPLAY_TEXT_TIMEOUT ? 0 : 1, hi = key == KEY_DISPLAY_LEVEL ? 100 : 300;
-        int n = (int)lroundf(num); snprintf(v, sizeof v, "%d", n < lo ? lo : n > hi ? hi : n);
-        settings_set(key == KEY_DISPLAY_LEVEL ? "display_brightness" : "display_text_timeout", v, e, sizeof e); return;
+    else if (type == NUMBER_COMMAND && key == KEY_DISPLAY_TEXT_TIMEOUT && listed(key)) {
+        char v[8], e[100]; int n = (int)lroundf(num);
+        if (n < 0) n = 0; else if (n > 300) n = 300;
+        snprintf(v, sizeof v, "%d", n); settings_set("display_text_timeout", v, e, sizeof e); return;
     }
     else if (type == NUMBER_COMMAND && key == KEY_DISPLAY_SCROLL_SPEED && listed(key)) {
         char v[8], e[100];
@@ -1551,8 +1530,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
 static int display_text_set(const char *text)
 {
     int timeout = settings_get(settings_find("display_text_timeout"));
-    int rc = display_present() ? display_text_show(text, timeout, 0) : displayd_render(text, timeout);
-    if (rc) return -1;
+    if (display_text_show(text, timeout, 0)) return -1;
     snprintf(display_text, sizeof display_text, "%s", text);
     send_setting(KEY_DISPLAY_RENDER_TEXT);
     return 0;
@@ -2457,7 +2435,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
          * playback ends (played()), a cancel, an error or a new run.  No audio: run_ended clears it. */
         assist_shown = 0;
         if (settings_on("display_assist_replies"))
-            assist_shown = assist_reply_render(said, stt_said, settings_get(settings_find("display_text_timeout"))) == 1;
+            assist_shown = assist_reply_render(said, stt_said) == 1;
         break;
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */

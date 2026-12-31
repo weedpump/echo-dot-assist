@@ -8412,10 +8412,8 @@ including PR #322 a5664046).  See `devices/cheesecake/README.md`.
 
 - [x] **One display driver.**  `devices/cheesecake/device.mk` builds `CLOCK_DISPLAY := src/hassmic/display.c` and
       no `DISPLAYD`; `board.c` is upstream's (display_chips, speaker gain, call mic, music latency, SCO routes) plus
-      this fork's `privacy_enable`, without `.displayd`.  The fork's DisplayD backend (`displayd.c`,
-      `displayd_native.cpp`, `assistreply.c`, `DISPLAY_*` settings) stays in the tree and in the host tests
-      (`make unit-displayd`, `make unit-assistreply`, `tests/fake_web_displayd.py`) for the feature port; on the Echo
-      `displayd_present()` is 0, so only `display.c` writes the LED files.
+      this fork's `privacy_enable`.  The fork's DisplayD backend (`displayd.c`/`displayd_native.cpp`, its stubs and
+      AIPC bridge) was removed in the Phase 4 cleanup; only `display.c` writes the LED files.
 - [x] **Fire OS 8349 kept.**  `device.conf` keeps NS6575/8349, `INSTALL=cheesecake-ubi`, `ROLLBACK=/data/local/hassmic/rollback`,
       `LAYER=1`; `kconfig` (only `CONFIG_LOCALVERSION` differs from 8888's), `Module.symvers` (8349's; 8888 adds one
       `seq_puts`), `probe.md5` (PuffinApp's hash), `sepolicy.rules` (8349's), `stubs/`, `prepare.sh`, `boot.sh` and
@@ -8423,11 +8421,12 @@ including PR #322 a5664046).  See `devices/cheesecake/README.md`.
       image (`cheesecake-parts-8349/system.img`): `led_display_config.json`, `LEDSegmentConfig.json`,
       `init.displayd.rc` and `DisplayConfig.json` are byte-identical to 8888's; 8349's boot.img carries the same
       lp5036/is31fl3246/aw21036 nodes with `frame-channel-map`.
-- [x] **Settings migration.**  `settings_load` carries `display_on` -> `clock_display`, `display_brightness` ->
-      `clock_brightness`, `display_adaptive_brightness` -> `clock_auto_brightness`, `display_clock_24h` ->
-      `!clock_12h` once (new keys win); `settings_write` keeps the fork's `display_*` values in `state/config`
-      while they have no replacement.  `tests/fake_ha_clock_migrate.py` (run.py `clock-migrate`).
-      HA entity names change for the migrated four (old `matrix_display*` entities unlisted; new `clock_*` listed).
+- [x] **Settings migration.**  `settings_load` carries the retired `display_on` -> `clock_display`,
+      `display_brightness` -> `clock_brightness`, `display_adaptive_brightness` -> `clock_auto_brightness` and
+      `display_clock_24h` -> `!clock_12h` once (new keys win); the old keys are no longer table settings and are
+      dropped from `state/config` at the next save; the active fork display settings keep their values.
+      `tests/fake_ha_clock_migrate.py` (run.py `clock-migrate`).  HA entity names change for the migrated four (old
+      `matrix_display*` entities unlisted; new `clock_*` listed).
 - [x] **OTA/boot/rollback of existing 8349 installs unchanged**: `INSTALL=cheesecake-ubi`, `ota/factory`/`ota/current`
       under `/data/local/hassmic`, `promote_data_factory`, prepare.sh's rollback; `main.sh` gained upstream's
       `display_frame`/`displayd_watch` beside it and `runas` adds `LED_GID` for `DISPLAY_LEDS`; `alexa-on.sh` starts
@@ -8454,10 +8453,18 @@ including PR #322 a5664046).  See `devices/cheesecake/README.md`.
       cancel() clear only a reply's fact; manual text untouched).  HA/web: clock_* kept, `matrix_display_uppercase`,
       `matrix_display_assist_replies`, `matrix_display_text`, `display_text_timeout` and the action restored with the
       old ids, the migrated ones not duplicated; `/api/display/text` and `matrix_display_text` use display.c.
-      Tests: `make unit-displaytext`, `display_test.c` (texts, music, volume, assist children), `fake_ha_display.py`
-      (HA/web/settings/volume/Assist through the LED files), `fake_ha_display_music.py` (Sendspin metadata over
-      aiosendspin); existing `displayd_test`, `assistreply_test`, `fake_web_displayd.py` kept (the retired DisplayD
-      backend stays in the tree for them, never active on the Echo).
+      Tests: `make unit-displaytext`, `display_test.c` (texts, music, volume, assist children),
+      `assistreply_test.c` (extraction), `fake_ha_display.py` (HA/web/settings/volume/Assist through the LED files),
+      `fake_ha_display_music.py` (Sendspin metadata over aiosendspin).  The old DisplayD host tests were removed
+      after their music/uppercase/boundary and Assist-render regressions were ported to `display_test.c`.
+- [x] **Phase 4 cleanup (2026-12-31):** after hardware acceptance of bundle `2026.12.31.012515` on the 8349 Echo
+      at 10.0.3.43, the unused DisplayD backend was removed: `displayd.c`/`displayd_native.cpp`, its
+      `libPuffinUtils`/`libc++`/`libunwind` stub lists, `DISPLAYD`/`CXX` build bits, `check-displayd.py` CI steps,
+      `displayd`/`displayd_release`/`fake_web_displayd.py` tests, the old `DISPLAY_ON`/`DISPLAY_ADAPTIVE`/
+      `DISPLAY_LEVEL`/`DISPLAY_CLOCK_24H` settings and entities, and the DisplayD calls in clock/main/proto/web/
+      settings/assistreply.  `LEDSegmentConfig.json` and `display-map.sh` remain (display.c's glyph map); migration
+      of the four retired keys stays in `settings_load`; BLE Advertising Proxy and its legacy fix are untouched.
+      Full unit/integration tests and cross-builds run again before merging to main.
 - [x] **First run on an 8349 Echo (2026-12-31, 10.0.3.43):** the ported display and its layers ran on real hardware:
       clock, brightness, volume, Assist replies and music titles work; the hardware test found that `21.6°C` looped
       for the text timeout, scrolling was too fast and music titles looped for the whole track. Fixed:
@@ -8470,7 +8477,7 @@ including PR #322 a5664046).  See `devices/cheesecake/README.md`.
 
 **Merge conflicts (25 files), resolved semantically:**  `CHANGELOG.md` (both sides' entries, newest first, plus the
 entry of this change); `Makefile` (source and test lists as the union: `$(CLOCK_DISPLAY)`, `media_ca.c`, `bleadv.c`,
-`displayd.c`, `assistreply.c`, `display` test); `README.md`, `devices/README.md`, `devices/MODELS.md` (one cheesecake
+`display.c`, `assistreply.c`, `display` test); `README.md`, `devices/README.md`, `devices/MODELS.md` (one cheesecake
 row each, this fork's 8349 status); `.github/workflows/build.yml` (model matrix: one cheesecake entry, four layers,
 one release note); `scripts/content-id.sh`/`overlay.py` (this fork's cheesecake wording); `docs/plugins.md`
 (`cheesecake-ubi` row beside upstream's `cannoli-ubi`/`laser-emmc`); `scripts/device/alexa-on.sh` (this fork's service

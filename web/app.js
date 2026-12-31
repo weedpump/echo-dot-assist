@@ -230,17 +230,13 @@ const LAYOUT = {
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press', 'button_reset'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Connection', 'offline_ring'], ['Clock display', 'clock_display', 'clock_auto_brightness', 'clock_darkest', 'clock_brightness', 'clock_face', 'clock_12h', 'clock_timers'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS],
-    ['Matrix display', 'display_uppercase', 'display_assist_replies', 'display_scroll_speed', 'display_on', 'display_adaptive_brightness', 'display_brightness', 'display_clock_24h']],
+    ['Matrix display', 'display_uppercase', 'display_assist_replies', 'display_scroll_speed']],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
 // icon: features.  parent: shown inside that feature's card while it is on.  tag: an extra badge.
 const HELP = {
-  display_on: { ha: true, help: 'Turns the matrix display on or off. On this Echo the clock display settings above (Lights › Clock display) are the ones it shows.' },
-  display_adaptive_brightness: { ha: true, help: 'Follows the room light (the clock display’s automatic brightness).' },
-  display_brightness: { ha: true, help: 'The manual display brightness level, from 1 to 100 (the clock display’s brightness).' },
   display_text_timeout: { ha: true, help: 'How long text you send from this page or Home Assistant\'s Matrix text entity or action stays on the matrix. Choose 1–300 seconds, or 0 to let the display calculate a duration from the text width (3 seconds when it fits, one scroll through otherwise). Assist replies follow the spoken reply instead.' },
-  display_clock_24h: { ha: true, help: 'Shows the clock in 24-hour format instead of 12-hour format.' },
   display_uppercase: { ha: true, help: 'Shows text this Echo generates itself — song titles and artist names from Bluetooth or Music Assistant — in capitals, which the matrix font reads better. Text you type in yourself stays as you wrote it.' },
   display_scroll_speed: { ha: true, help: 'How fast text longer than the matrix scrolls across it, in columns per second (1–20, default 6). Text that fits is shown still, without scrolling; a music title scrolls one full pass and then the clock returns, and the next track shows it again. Changes apply at once.' },
   display_assist_replies: { ha: true, help: 'Puts what Home Assistant\'s Assist answers on the matrix when the answer plainly states one of its facts: a temperature with its weather symbol, the day\'s high and low, or a humidity or battery level. It reads German and English, and it is careful: an answer that states none of those shows nothing, so a number from an unrelated reply never reaches the display. The question you asked helps read a bare number: "45%" after "how is the battery?" is a battery level. What shows stays on the matrix while the spoken reply plays and returns to the clock when the reply ends; a cancelled or failed request clears it at once.' },
@@ -1492,7 +1488,7 @@ const PAGE_BUILD = {
   lights: (el, list) => {
     const timeout = list.find((s) => s.name === 'display_text_timeout');
     const cards = settingCards(list.filter((s) => s !== timeout), 'lights');
-    if (list.some((s) => s.name === 'display_text_timeout' || s.name === 'display_uppercase' || s.name === 'display_on')) cards.push(displayTextCard(timeout));
+    if (list.some((s) => s.name === 'display_text_timeout' || s.name === 'display_uppercase')) cards.push(displayTextCard(timeout));
     el.append(flow(cards)); buildRing(el);
   },
   screen: (el, list) => {      // ring.js: the designs and where they show

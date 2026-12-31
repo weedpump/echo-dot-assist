@@ -5,7 +5,7 @@ U+1F32B (fog) is the only weather glyph assistreply.c draws that the stock map l
 devices/cheesecake/LEDSegmentConfig.json: five rows, column-major, index = column * 5 + row, the same layout as
 every other glyph there.  The same file checks that the renderer emits exactly the map's codepoint, and that an
 update installs it: scripts/bundle.sh packs the map, scripts/system/boot.sh calls display-map.sh at every satellite
-start, and display-map.sh bind-mounts it over /system/etc/LEDSegmentConfig.json before DisplayD starts.
+start, and display-map.sh bind-mounts it over /system/etc/LEDSegmentConfig.json before display.c reads it.
 """
 import json
 import os

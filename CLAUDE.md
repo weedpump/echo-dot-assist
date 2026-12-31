@@ -2021,17 +2021,16 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `build/hassmic-host-clock`, `make unit-display`, `tests/fake_ha_clock.py`.
   This fork (weedpump) pins cheesecake to Fire OS 8349 and its own `INSTALL=cheesecake-ubi` data-backed updates
   (`/data/local/hassmic/ota`, `ROLLBACK=/data/local/hassmic/rollback`, `prepare.sh`/`boot.sh` the fork's); `display.c` is
-  the only active display driver (`DISPLAYD` is not set, `board.displayd` is 0).  The fork's display features are ported
-  onto it (`displaytext.c`: glyph map from `LEDSegmentConfig.json`, UTF-8, uppercase, laid-out/scrolling lines; display.c
-  layers: timers, clock_show's hold, volume 3 s, free text manual/Assist, music title/pause, clock face; `main.c`'s
-  volume sites call `display_volume`, sendspin.c/a2dp.c call `display_music_playing`/`display_music_title`,
-  `assistreply.c` calls `display_assist_show`/`_clear`; HA keeps the clock_* entities and restores
-  `matrix_display_uppercase`/`matrix_display_assist_replies`/`matrix_display_text`/`display_text_timeout` and the
-  `matrix_display_text` action; `/api/display/text` uses it).  The retired DisplayD backend (`displayd.c`/
-  `displayd_native.cpp`, `DISPLAY_ON`/`DISPLAY_ADAPTIVE`/`DISPLAY_LEVEL`/`DISPLAY_CLOCK_24H` settings) is kept for the
-  host tests only; `settings_load` carries those four over to `clock_*` once.  Tests: `make unit-display`,
-  `make unit-displaytext`, `tests/fake_ha_display.py`, `tests/fake_ha_display_music.py`, `tests/fake_ha_clock_migrate.py`,
-  `make unit-cheesecake_ota`.
+  the only display driver.  The fork's display features run on it (`displaytext.c`: glyph map from `LEDSegmentConfig.json`,
+  UTF-8, uppercase, laid-out/scrolling lines with `display_scroll_speed`; display.c layers: timers, clock_show's hold,
+  volume 3 s, free text manual/Assist, music title/pause, clock face; `main.c`'s volume sites call `display_volume`,
+  sendspin.c/a2dp.c call `display_music_playing`/`display_music_title`, `assistreply.c` calls
+  `display_assist_show`/`_clear`; HA keeps the clock_* entities and `matrix_display_uppercase`/
+  `matrix_display_assist_replies`/`matrix_display_text`/`display_text_timeout`/`display_scroll_speed` and the
+  `matrix_display_text` action; `/api/display/text` uses it).  `settings_load` carries the retired matrix keys
+  `display_on`/`display_brightness`/`display_adaptive_brightness`/`display_clock_24h` over to `clock_*` once.  Tests:
+  `make unit-display`, `make unit-displaytext`, `make unit-assistreply`, `tests/fake_ha_display.py`,
+  `tests/fake_ha_display_music.py`, `tests/fake_ha_clock_migrate.py`, `tests/fake_ha_clock.py`, `make unit-cheesecake_ota`.
 - `src/include/`: headers for the reversed Amazon libraries (`mixer_api.h`, `pryon_api.h`, `aipc_api.h`) and `netio.h`.
 - `src/tools/`: standalone device tools (`rcpbridge`: the radio for one client, root's; `mixcap`, `mixplay`, `slplay` (the Android models' mixplay: OpenSL ES on the music stream), `pryon_test`, `aed_test`, `latency`, `runas` — AIPC refuses uid 0 and
   the image has no `su`; `curlspy`, `hciscan`, `a2dpprobe`, `scoprobe`, `ebcprobe`, `dha_test` not in `all`).

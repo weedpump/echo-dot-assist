@@ -1,5 +1,5 @@
 /* displaytext.c: the glyph map from devices/cheesecake/LEDSegmentConfig.json (stock's plus the fork's fog and arrows),
- * UTF-8 validation and upper casing (displayd_upper's rules), line layout around the colon-free width, the marquee
+ * UTF-8 validation and upper casing, line layout around the colon-free width, the marquee
  * window, missing-glyph fallbacks and the built-in fallback font.  Pure: no display. */
 #include "displaytext.h"
 #include "json.h"
@@ -127,7 +127,7 @@ int main(void)
           && display_line_auto_ms(22, 50) == 22 * 50 + 25 && display_line_auto_ms(22, 0) == 22 + 0,
           "auto duration from the width and the column time");
 
-    /* UTF-8: strict as displayd_text_valid */
+    /* UTF-8: strict validation */
     check(display_utf8_valid("Caf\xc3\xa9 \xe2\x98\x81\xef\xb8\x8f", &n) && n == 12, "valid UTF-8, bytes counted");
     check(display_utf8_valid("line\nbreak", NULL), "a newline is allowed");
     check(!display_utf8_valid("\x01", NULL) && !display_utf8_valid("\xff\xfe\xfd", NULL) && !display_utf8_valid("\xe2\x98", NULL)
@@ -138,7 +138,7 @@ int main(void)
     check(display_line_build(&f, "\xff", 0, &l) && display_line_build(&f, "\xe2\x98", 0, &l), "line build refuses invalid UTF-8");
     { char big[256]; memset(big, 'a', 255); big[255] = 0; check(!display_line_build(&f, big, 0, &l) && l.n == 255, "255 glyphs fit a line"); }
 
-    /* upper casing rules (displayd_upper, displayd_test.c): the same table */
+    /* upper casing rules: the table */
     char out[400];
     check(display_upper(out, sizeof out, "hello world") > 0 && !strcmp(out, "HELLO WORLD"), "ASCII goes up");
     check(display_upper(out, sizeof out, "gro\xc3\x9f") > 0 && !strcmp(out, "GROSS"), "ß becomes SS");

@@ -20,7 +20,6 @@
 #include "ringlive.h"
 #include "ringstop.h"
 #include "screen.h"
-#include "displayd.h"
 #include "sendspin.h"
 #include "sound.h"
 #include "sounds.h"
@@ -123,14 +122,11 @@ static int ring_live;                                   /* off: thirteen more en
  * by root's main.sh backlight from state/config.  Off and 47 % (setting 120 of 255) by default: what every Show ran at
  * since stock's curve held a dim room's backlight at 5/255 (issue #126, PLAN.md) */
 static int backlight_auto, backlight_level = 47, backlight_adjust;
-static int display_text_timeout = 10, display_clock_24h;
-/* on by default: the DisplayD font reads capitals far better than lower case (docs/re-displayd-cheesecake.md).
- * Atomic because displayd_media_title runs on the a2dp and Sendspin threads without core_lock. */
-static atomic_int display_upper_on = 1;
-
-int settings_display_uppercase(void) { return atomic_load(&display_upper_on); }
+static int display_text_timeout = 10;
+/* on by default: the matrix font reads capitals far better than lower case (display.c, displaytext.c). */
+static int display_upper_on = 1;
 /* on by default: what Home Assistant's pipeline answers (a weather report, a battery level) shows on the matrix as
- * its facts — ☀ 12°C, ↑12°C ↓3°C, 45% — read conservatively (assistreply.c, docs/re-displayd-cheesecake.md).
+ * its facts — ☀ 12°C, ↑12°C ↓3°C, 45% — read conservatively (assistreply.c, docs/wiki/Matrix-display.md).
  * Plain int: only proto_esphome.c's on_event reads it, with core_lock held. */
 static int display_assist_replies = 1;
 /* The Echo Show 8 2nd gen's "Adaptive Color" (stock's Display settings, issue #162): the screen's white follows the
@@ -261,7 +257,7 @@ static const char *const clock_face_values[] = { "clock", "temperature" };
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, DISPLAY_ON, DISPLAY_ADAPTIVE, DISPLAY_LEVEL, DISPLAY_TEXT_TIMEOUT, DISPLAY_CLOCK_24H, DISPLAY_UPPERCASE, DISPLAY_SCROLL_SPEED, DISPLAY_ASSIST_REPLIES, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, DISPLAY_TEXT_TIMEOUT, DISPLAY_UPPERCASE, DISPLAY_SCROLL_SPEED, DISPLAY_ASSIST_REPLIES, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BLE_ADV, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -368,11 +364,7 @@ static const struct setting table[NSET] = {
      * screen woken by motion; listed where the Echo has both, the page shows them while Wi-Fi motion is on */
     [SCR_MOTION_KEEP] = { "screen_motion_keep", "Motion keeps the screen on", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     [SCR_MOTION_WAKE] = { "screen_motion_wake", "Motion wakes the screen", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
-    [DISPLAY_ON] = { "display_on", "Matrix display", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
-    [DISPLAY_ADAPTIVE] = { "display_adaptive_brightness", "Adaptive display brightness", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
-    [DISPLAY_LEVEL] = { "display_brightness", "Display brightness", "Lights", "%", S_INT, 1, 100, 1, 0 },
     [DISPLAY_TEXT_TIMEOUT] = { "display_text_timeout", "Display text stays for", "Lights", "s", S_INT, 0, 300, 1, 0 },
-    [DISPLAY_CLOCK_24H] = { "display_clock_24h", "24-hour clock", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     [DISPLAY_UPPERCASE] = { "display_uppercase", "Uppercase display text", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     [DISPLAY_SCROLL_SPEED] = { "display_scroll_speed", "Scroll speed", "Lights", "cols/s", S_INT, DISPLAY_SCROLL_MIN, DISPLAY_SCROLL_MAX, 1, 0 },
     [DISPLAY_ASSIST_REPLIES] = { "display_assist_replies", "Show Assist replies", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
@@ -555,9 +547,7 @@ static int present(enum id i)
     case RADIO: case THREAD_ROLE: case ZIGBEE_ROLE: case THREAD_NAT64: case THREAD_PD: case THREAD_CSL: case RADIO_PROGRAM: return radio_present();
     case WIFI_ROAM: { const char *e = getenv("HASSMIC_WIFI_ROAMING"); return e ? *e == '1' : WIFI_ROAMING; }     /* tests */
     case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
-    case DISPLAY_ON: case DISPLAY_ADAPTIVE: case DISPLAY_LEVEL: case DISPLAY_CLOCK_24H: return displayd_present();   /* retired DisplayD backend: host tests only */
-    case DISPLAY_TEXT_TIMEOUT: case DISPLAY_UPPERCASE: case DISPLAY_ASSIST_REPLIES: return display_present() || displayd_present();
-    case DISPLAY_SCROLL_SPEED: return display_present();
+    case DISPLAY_TEXT_TIMEOUT: case DISPLAY_UPPERCASE: case DISPLAY_SCROLL_SPEED: case DISPLAY_ASSIST_REPLIES: return display_present();
     case SCR_COLOUR: return colour_actual() >= 0;
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
@@ -767,12 +757,8 @@ int settings_get(const struct setting *s)
     case SCR_AUTO: return backlight_auto;
     case SCR_LEVEL: return backlight_level;
     case SCR_ADJUST: return backlight_adjust;
-    case DISPLAY_ON: return displayd_on(-1) > 0;
-    case DISPLAY_ADAPTIVE: return displayd_adaptive(-1);
-    case DISPLAY_LEVEL: return displayd_brightness(-1, 2);
     case DISPLAY_TEXT_TIMEOUT: return display_text_timeout;
-    case DISPLAY_CLOCK_24H: return display_clock_24h;
-    case DISPLAY_UPPERCASE: return settings_display_uppercase();
+    case DISPLAY_UPPERCASE: return display_upper_on;
     case DISPLAY_SCROLL_SPEED: return display_scroll_speed(-1);
     case DISPLAY_ASSIST_REPLIES: return display_assist_replies;
     case SCR_COLOUR: { int v = colour_actual(); return v >= 0 ? v : adaptive_colour; }
@@ -894,11 +880,7 @@ static void put(enum id i, int v)
     case VOL_EVEN: core_even_volume(v); break;
     case VOL_STEP: core_volume_step(v); break;
     case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: core_kind_linked((i - ASSIST_LINK) / 3, v); break;
-    case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: {
-        int k = (i - ASSIST_LINK) / 3, was = core_kind_volume(k, -1), now = core_kind_volume(k, v);
-        if (!loading && now != was) displayd_volume(now);
-        break;
-    }
+    case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: core_kind_volume((i - ASSIST_LINK) / 3, v); break;
     case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: core_set_kind_offset((i - ASSIST_LINK) / 3, v); break;
     case BAND: ring_band_rows(v); break;
     case MUSIC_PAGE: screen_music_page(v); break;
@@ -906,8 +888,7 @@ static void put(enum id i, int v)
     case SCR_LEVEL: backlight_level = v; break;
     case SCR_ADJUST: backlight_adjust = v; break;
     case DISPLAY_TEXT_TIMEOUT: display_text_timeout = v; break;
-    case DISPLAY_CLOCK_24H: display_clock_24h = v; break;
-    case DISPLAY_UPPERCASE: atomic_store(&display_upper_on, v); display_uppercase(v); break;
+    case DISPLAY_UPPERCASE: display_upper_on = v; display_uppercase(v); break;
     case DISPLAY_SCROLL_SPEED: display_scroll_speed(v); break;
     case DISPLAY_ASSIST_REPLIES: display_assist_replies = v; break;
     case SCR_COLOUR: adaptive_colour = v; break;                /* main.sh as well */
@@ -1012,10 +993,9 @@ static int settings_write(void)
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
-        } else if (i >= DISPLAY_ON && i <= DISPLAY_ASSIST_REPLIES && !present(i)) {
-            /* The fork's DisplayD-era settings replaced by the clock's (display_on, brightness, adaptive, 24h): what the
-             * file says stays, for the migration and an export of an older Echo; the ones display.c still offers
-             * (uppercase, Assist replies, text timeout) are present() and save as any other. */
+        } else if (i >= DISPLAY_TEXT_TIMEOUT && i <= DISPLAY_ASSIST_REPLIES && board.display_chips && !display_present()) {
+            /* The clock display is the model's but not hassmic's in this run (root could not give its files): what the
+             * file says stays, or one start like that and any setting saved in it would change the display's settings */
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
@@ -1079,13 +1059,26 @@ static char *line_of(char *buf, int n, FILE *f)
 
 static int peek_in(const char *rel, const char *name, const struct setting *s, char *out, size_t cap);
 
+/* Values of the retired DisplayD-era settings (state/config of an Echo before the merge): display_on, brightness,
+ * adaptive and 24-hour clock, carried over once to the clock_* settings that replace them. */
+static int legacy_display(const char *name, const char *v, int *out)
+{
+    if (!strcmp(name, "display_brightness")) {
+        char *end; long n = strtol(v, &end, 10);
+        if (!*v || *end || n < 1 || n > 100) return -1;
+        *out = (int)n;
+        return 0;
+    }
+    if (!strcmp(v, "on") || !strcmp(v, "1") || !strcmp(v, "true")) { *out = 1; return 0; }
+    if (!strcmp(v, "off") || !strcmp(v, "0") || !strcmp(v, "false")) { *out = 0; return 0; }
+    return -1;
+}
+
 void settings_load(void)
 {
     static int loaded; char p[300], line[160]; FILE *f; int led_auto = 1, led_level = -1;
-    int saved_display_on = -1, saved_display_adaptive = -1, saved_display_brightness = -1;
     if (loaded) return;
     loaded = 1;
-    displayd_start();
     path(p, sizeof p, "config");
     if (!(f = fopen(p, "r"))) {
         /* an Echo from before features: what it showed in Home Assistant stays (the speaker if one played) */
@@ -1094,7 +1087,6 @@ void settings_load(void)
         if (load_old()) { wake_sound_was_all(); settings_save(); fprintf(stderr, "settings: moved to %s\n", p); }
         loading = 0;
         core_mic_level(mic_level);
-        if (displayd_present()) { displayd_time_format(display_clock_24h); displayd_on(1); }
         return;
     }
     loading = 1;
@@ -1108,9 +1100,6 @@ void settings_load(void)
              * height main.c set before the band started (settings_peek: a preset not applied yet included); the
              * config's here would flip it to that and back to the preset's */
             if (i == LED_AUTO) led_auto = x; else if (i == LED_LEVEL) led_level = x;
-            else if (i == DISPLAY_ON) saved_display_on = x;
-            else if (i == DISPLAY_ADAPTIVE) saved_display_adaptive = x;
-            else if (i == DISPLAY_LEVEL) saved_display_brightness = x;
             else if (i != BAND) put(i, x);
         }
     }
@@ -1118,24 +1107,19 @@ void settings_load(void)
     loading = 0;
     if (!led_auto) { if (led_level >= 0) core_led_brightness(led_level); else core_led_auto(0); }
     core_mic_level(mic_level);
-    if (displayd_present()) {
-        if (saved_display_brightness >= 1) displayd_brightness(saved_display_brightness, 2);
-        if (saved_display_adaptive >= 0) displayd_adaptive(saved_display_adaptive);
-        displayd_time_format(display_clock_24h);
-        displayd_on(saved_display_on >= 0 ? saved_display_on : 1);
-    }
-    /* The matrix's settings before display.c drove the LEDs (this fork's DisplayD backend): an update keeps the saved
-     * choices, carried over once to the clock_* settings that replace them.  The new keys' own values always win. */
+    /* The matrix's settings before display.c drove the LEDs (the fork's earlier DisplayD build): an update keeps
+     * the saved choices, carried over once to the clock_* settings that replace them.  The new keys' own values
+     * always win; the old keys are no longer written back once settings_save runs. */
     {
-        static const struct { enum id old_id, new_id; int invert; } carry[] = {
-            { DISPLAY_ON, CLOCK_ON, 0 }, { DISPLAY_LEVEL, CLOCK_LEVEL, 0 },
-            { DISPLAY_ADAPTIVE, CLOCK_AUTO, 0 }, { DISPLAY_CLOCK_24H, CLOCK_12H, 1 },
+        static const struct { const char *old_name; enum id new_id; int invert; } carry[] = {
+            { "display_on", CLOCK_ON, 0 }, { "display_brightness", CLOCK_LEVEL, 0 },
+            { "display_adaptive_brightness", CLOCK_AUTO, 0 }, { "display_clock_24h", CLOCK_12H, 1 },
         };
         char old_v[24]; int x, changed = 0;
         for (size_t k = 0; k < sizeof carry / sizeof *carry; k++) {
             if (peek_in("config", table[carry[k].new_id].name, NULL, old_v, sizeof old_v) == 0) continue;  /* already set */
-            if (peek_in("config", table[carry[k].old_id].name, NULL, old_v, sizeof old_v) != 0) continue;  /* never set */
-            if (parse(&table[carry[k].old_id], old_v, &x)) continue;
+            if (peek_in("config", carry[k].old_name, NULL, old_v, sizeof old_v) != 0) continue;           /* never set */
+            if (legacy_display(carry[k].old_name, old_v, &x)) continue;
             put(carry[k].new_id, carry[k].invert ? !x : x);
             changed = 1;
         }
@@ -1238,14 +1222,6 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
      * folder first, before it is refused; P4 of a review of 7be9343) */
     if (parse(s, value, &v) && (s - table != WAKE_ENGINE || (core_wake_engines_fresh(), parse(s, value, &v)))) { snprintf(err, errsz, "%s: \"%s\" is not a value it takes", name, value); return -1; }
     int was = settings_get(s);
-    /* DisplayD only emits its brightness-value session for the cloud cause. */
-    int brightness_cause = v != was && s - table == DISPLAY_LEVEL && displayd_adaptive(-1) == 0 ? 1 : 2;
-    if ((s - table == DISPLAY_ON && displayd_on(v) < 0) ||
-        (s - table == DISPLAY_ADAPTIVE && displayd_adaptive(v) < 0) ||
-        (s - table == DISPLAY_LEVEL && displayd_brightness(v, brightness_cause) < 0) ||
-        (s - table == DISPLAY_CLOCK_24H && displayd_time_format(v) < 0)) {
-        snprintf(err, errsz, "%s: DisplayD did not accept the request", name); return -1;
-    }
     put((enum id)(s - table), v);
     if (s - table == WAKE_ENGINE && settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
     if (s - table == TIMER_SOUND && settings_get(s) != v) {
@@ -1320,6 +1296,7 @@ static int export_from_before_switches(const char *text)
  * (a model that lacks a setting says "no such setting on this Echo"; these no Echo has) */
 static const char *const retired[] = {
     "call_mic",                 /* 2026-11-26: Amazon's call processing wherever a model has it, no choice (issue #233) */
+    "display_on", "display_brightness", "display_adaptive_brightness", "display_clock_24h",   /* old DisplayD matrix settings */
 };
 static int retired_name(const char *k)
 {

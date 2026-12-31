@@ -4,6 +4,7 @@
 #include "../../src/hassmic/board.h"
 #include "../../src/hassmic/core.h"
 #include "../../src/hassmic/clock.h"
+#include "../../src/hassmic/assistreply.h"
 #include "../../src/hassmic/display.h"
 #include "../../src/hassmic/displaytext.h"
 #include "../../src/hassmic/ringlive.h"
@@ -468,6 +469,19 @@ static void music(void)
           "uppercase off: as the player wrote it");
     display_uppercase(1);
     check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "solo") == 0 && wait_canvas("SOLO", 0, 0, 2500), "no artist: the title alone");
+    /* ported regression checks on the new renderer: German capitals and the 255-byte edge, with the
+     * caller's buffer checks for the two bytes over and the ß expansion (255 bytes accepted, 256 refused) */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, "\xc3\x9f") == 0 && wait_canvas("SS", 0, 0, 2500),
+          "Sendspin title: ß becomes SS in capitals");
+    { char big[260]; memset(big, 'a', 255); big[255] = 0;
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, big) == 0, "a 255-byte title is taken");
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, "x") == 0 && wait_canvas("X", 0, 0, 2000), "a title replaces it");
+      memset(big, 'a', 256); big[256] = 0;
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, big) == -1 && wait_away("X", 0, 2000),
+            "a 256-byte title is refused and clears the old title");
+      memset(big, 'a', 252); big[252] = 0xc3; big[253] = 0x9f; big[254] = 0xc3; big[255] = 0x9f; big[256] = 0;
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, big) == -1, "256 bytes with two ß is refused too"); }
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, "\xe2\x98") == -1, "truncated UTF-8 title refused");
 
     /* one pass, then the face while the music still plays; a new title shows again */
     display_scroll_speed(20);
@@ -617,6 +631,17 @@ static void assist(void)
     display_auto(0); display_timers(0);
     display_start();
     check(until(settled, 3000) && !dark(), "assist: the face first");
+
+    /* assist_reply_render through display.c (the extraction is assistreply_test.c's): the fact shows and clears */
+    check(assist_reply_render("Die Temperatur betr\xc3\xa4gt 21 Grad.", NULL) == 1 && wait_canvas("21\xc2\xb0" "C", 0, 0, 2500),
+          "assist_reply_render: 21°C through display.c");
+    display_assist_clear();
+    check(wait_away("21\xc2\xb0" "C", 0, 2500), "assist_reply_render fact cleared");
+    check(assist_reply_render("Ich habe das Licht eingeschaltet.", NULL) == 0, "assist_reply_render: no fact shows nothing");
+    check(assist_reply_render("Zwischen 3 und 12 Grad, sonnig.", NULL) == 1 && wait_scroll("\xe2\x98\x80 \xe2\x86\x91" "12\xc2\xb0" "C \xe2\x86\x93" "3\xc2\xb0" "C", 0, 2500),
+          "assist_reply_render: sunny high and low through display.c");
+    display_assist_clear();
+    check(wait_away("\xe2\x98\x80 \xe2\x86\x91" "12\xc2\xb0" "C \xe2\x86\x93" "3\xc2\xb0" "C", 0, 2500), "pair cleared");
 
     /* the reply's fact: 45% fits centred, the symbol with its temperature scrolls with normal glyph gaps */
     check(display_assist_show("45%", 3) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% drawn centred");

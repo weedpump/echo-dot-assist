@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """An Echo Dot 5 with clock updating from this fork's DisplayD build to display.c (Echo Dot 5 with clock, Fire OS 8349):
-the old matrix_* settings in state/config carry over once to the clock_* settings that replace them, the fork's own
-settings without a replacement yet stay in the file while a setting is saved, and the new keys' values always win.  No
-old display_* value is lost; a running clock display shows the carried-over state (build/hassmic-host-clock)."""
+the retired display_* settings in state/config carry over once to the clock_* settings that replace them, the active
+fork display settings keep their values, and the new keys' values always win.  Once settings are saved the old
+DisplayD keys are no longer in the file; a running clock display shows the carried-over state (build/hassmic-host-clock)."""
 import asyncio, os, subprocess, tempfile
 os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")
 from aioesphomeapi import APIClient
@@ -60,7 +60,7 @@ async def main():
         return c
 
     # the config an Echo on the fork's DisplayD build has: display_on=off, brightness 37, auto off, 12-hour clock,
-    # plus this fork's settings without a replacement on display.c and an unrelated one
+    # plus this fork's settings still active on display.c and an unrelated one
     open(conf_path, "w").write("display_on=off\ndisplay_adaptive_brightness=off\ndisplay_brightness=37\ndisplay_clock_24h=off\n"
                                "display_uppercase=off\ndisplay_assist_replies=off\ndisplay_text_timeout=17\nmic_level=-20\n")
     proc = start()
@@ -74,16 +74,18 @@ async def main():
               "Home Assistant sees the carried-over values")
         check(await until(dark), "the migrated clock_display=off leaves the display dark")
         k = conf()
-        check(k.get("display_on") == "off" and k.get("display_brightness") == "37" and k.get("display_uppercase") == "off" and
-              k.get("display_assist_replies") == "off" and k.get("display_text_timeout") == "17" and k.get("mic_level") == "-20",
-              "the old keys and the fork's settings without a replacement stay in config")
-        # a save from another setting keeps them, and does not migrate again now that the new keys are there
+        check(all(x not in k for x in ("display_on", "display_brightness", "display_adaptive_brightness", "display_clock_24h")) and
+              k.get("display_uppercase") == "off" and k.get("display_assist_replies") == "off" and
+              k.get("display_text_timeout") == "17" and k.get("mic_level") == "-20",
+              "the retired DisplayD keys are gone and the active fork display settings stay in config")
+        # a save from another setting keeps the active ones and does not migrate again now that the new keys are there
         cur = open(conf_path).read().replace("clock_display=off", "clock_display=on"); open(conf_path, "w").write(cur)
         c.switch_command(c.key["clock_12h"], False); await until(lambda: conf().get("clock_12h") == "off")
         k = conf()
-        check(k.get("clock_12h") == "off" and k.get("display_clock_24h") == "off" and k.get("display_uppercase") == "off" and
-              k.get("display_text_timeout") == "17" and k.get("display_on") == "off" and k.get("display_assist_replies") == "off",
-              "a later save keeps the old keys and does not undo the new value")
+        check(k.get("clock_12h") == "off" and k.get("display_uppercase") == "off" and
+              k.get("display_text_timeout") == "17" and k.get("display_assist_replies") == "off" and
+              all(x not in k for x in ("display_on", "display_brightness", "display_adaptive_brightness", "display_clock_24h")),
+              "a later save keeps the active display settings and does not undo the new value")
         await c.disconnect(); proc.terminate(); proc.wait()
 
         # the new keys win where both are set (a config written by a newer build, or edited by hand)

@@ -101,7 +101,6 @@
 #include "mass.h"
 #include "screen.h"
 #include "display.h"
-#include "displayd.h"
 #include "json.h"
 #include <errno.h>
 #include <limits.h>
@@ -2451,20 +2450,19 @@ static int json_has_nul(const struct json *j, int token)
 /* /api/display/text POST {"text":"…"}; signed.  The configured timeout and byte bound match ESPHome's service. */
 static void display_text_api(int fd, struct req *r)
 {
-    char text[MAX_BODY + 1] = "", out[96]; struct json j = {0}; int timeout, token; size_t bytes;
+    char text[MAX_BODY + 1] = "", out[96]; struct json j = {0}; int timeout, token;
     if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
-    if (strcmp(r->method, "POST") || !(display_present() || displayd_present())) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
+    if (strcmp(r->method, "POST") || !display_present()) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
     if (json_parse(&j, r->body ? r->body : "", r->blen) || json_type(&j, 0) != J_OBJ ||
         (token = json_get(&j, 0, "text")) < 0 || json_type(&j, token) != J_STR || json_has_nul(&j, token) ||
-        !json_str(&j, token, text, sizeof text) || !displayd_text_valid(text, &bytes)) {
+        !json_str(&j, token, text, sizeof text) || !display_text_valid(text)) {
         json_free(&j); respond_sjson(fd, r, 400, "{\"error\":\"text must be valid UTF-8 up to 255 bytes\"}"); return;
     }
     pthread_mutex_lock(&core_lock);
     timeout = settings_get(settings_find("display_text_timeout"));
     pthread_mutex_unlock(&core_lock);
     json_free(&j);
-    int rc = display_present() ? display_text_show(text, timeout, 0) : displayd_render(text, timeout);
-    if (rc) { respond_sjson(fd, r, 503, "{\"error\":\"the display did not take the text\"}"); return; }
+    if (display_text_show(text, timeout, 0)) { respond_sjson(fd, r, 503, "{\"error\":\"the display did not take the text\"}"); return; }
     snprintf(out, sizeof out, "{\"queued\":true,\"timeout\":%d}", timeout);
     respond_sjson(fd, r, 200, out);
 }

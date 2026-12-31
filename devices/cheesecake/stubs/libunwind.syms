@@ -1,6 +1,0 @@
-T __aeabi_uidivmod
-T __aeabi_ldiv0
-T __aeabi_uidiv
-T _edata
-T _end
-T __bss_start

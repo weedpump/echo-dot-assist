@@ -1,8 +1,8 @@
 # Cheesecake 8349: DisplayD and Hassmic integration
 
 This report combines static analysis of the pinned Fire OS 6.5.7.5 (`NS6575/8349`) rootfs with runtime observations from the rooted v10 device on 2026-11-29 and 2026-11-30.
-`displayd` owns the white dot-matrix display, including its native clock and volume overlay; the RGB ring belongs to the separate `ledcontroller` process.
-The Cheesecake profile now has a separate DisplayD backend while retaining `screen_none.c` for the Echo Show interface, which is not the matrix display.
+`displayd` owns the stock white dot-matrix display, including its native clock and volume overlay; the RGB ring belongs to the separate `ledcontroller` process.
+On this fork Hassmic's own `display.c` drives the matrix LED files directly and stock `displayd` is stopped; this report records the earlier reverse engineering of stock DisplayD and the removed adapter
 
 ## Evidence and provenance
 
@@ -774,75 +774,25 @@ See [platform interfaces](re-platform.md) for the older devices' LED APIs, while
 
 ## Hassmic integration path
 
-The Cheesecake build profile configures the native DisplayD backend independently of the RGB ring.
-The integration preserves stock `displayd` and its native clock, brightness, volume overlay, glyph rendering, focus arbitration, and refresh timing.
-It does not replace the Show UI backend in `screen_none.c` or write AW21036 frame sysfs nodes.
-The matrix and RGB ring remain separate device features and ownership paths.
-The display control implementation and its current validation limits are recorded below.
-For the ring, use its own backend after validating Cheesecake's LedController ABI and calibration; DisplayD is not the ring renderer.
+Hassmic's clock display (`display.c`) drives the matrix LED class files directly (`frame`, `brightness` and the
+driver's global file); root's `main.sh` grants those files and stops stock `displayd`, keeping it stopped.  The Show's
+UI backend (`screen_none.c` on cheesecake) and the RGB ring are separate.
+The earlier native DisplayD adapter (`displayd.c`/`displayd_native.cpp`, `DISPLAYD`) was removed once `display.c`
+took over; the AIPC and stock-DisplayD findings below remain as reverse-engineering notes, not current code.
 
-## Hassmic DisplayD control port
+## Earlier DisplayD adapter (removed)
 
-The native adapter is `src/hassmic/displayd_native.cpp`, with the C-facing state/settings layer in `src/hassmic/displayd.c`.
-Cheesecake enables it through `DISPLAYD := 1` and `.displayd = 1`; other board profiles do not expose these controls.
-The adapter publishes `displayStateChanged` and `RenderAPLTDocument` through an `AipcWrapper` constructed with numeric identity 128 and EventMgr module `0x401`.
-Brightness uses the recovered `FOSBrightnessManager` factory and methods from `libBrightnessControllerInterface.so`, whose factory connects to DisplayD service UUID 149.
-Adaptive state changes use the observed cause value 1, and manual brightness changes use cause value 2.
-The adapter calls `AipcWrapper::initServer(0)`, matching DisplayD's documented publisher-only AIPC setup.
-The workspace probes [brightness-api-probe.sh](../../../research/cheesecake-tools/display/brightness-api-probe.sh) and [native-display-smoke.sh](../../../research/cheesecake-tools/display/native-display-smoke.sh) read brightness 50/adaptive on, applied those same values through the native setters, and confirmed readback.
-On the diagnostic image, removing its `permissive hassmic` exception alone denied search/read on `/dev/aipc` (`aipcd_tmpfs`).
-The probe then passed with global SELinux Enforcing after temporarily applying `allow hassmic * * *`, which is already part of `scripts/system/sepolicy-hassmic.rules` for the installed Hassmic domain.
-No additional DisplayD-specific policy rule was needed for these calls, and the original diagnostic policy was restored after the probe.
-The 2026-12-20 smoke helper also rejected malformed UTF-8, queued `Cheesecake 18 °C — naïve ☀️` with a 3000 ms timeout, and observed DisplayD complete the APLT session before restoring its clock session.
-An `enforce hassmic` candidate without the broad allow rule failed during AIPC initialization at `/dev/aipc/6/ss` and EventMgr publish-handle setup.
-The [capture note](../../../research/capability-evaluations/display-native-smoke-20261220/capture.md) records the passing candidate, failed candidate, and limits of the visual check.
-The operator has confirmed display control and text rendering from the persistent Hassmic Web UI on the device.
-The new editable Home Assistant text entity has host-side protocol coverage and still needs an on-device Home Assistant check.
-Event return success means local AIPC queue acceptance, not independent confirmation that DisplayD received or rendered the request.
-
-Hassmic settings expose `display_on`, `display_adaptive_brightness`, `display_brightness`, `display_text_timeout`, `display_clock_24h`, `display_uppercase`, and `display_assist_replies` on the Lights page.
-The 24-hour clock toggle defaults to 12-hour mode, persists in Hassmic settings, and publishes `TimeFormatChanged("24_HOURS")` or `TimeFormatChanged("12_HOURS")`; Hassmic applies the selected value at startup and when the display is enabled.
-ESPHome exposes a `matrix_display_text` text entity for direct Home Assistant entry and retains the `matrix_display_text(text)` action for automations.
-The signed web endpoint is `POST /api/display/text` with JSON `{"text":"…"}`; all three paths use the configurable `display_text_timeout` setting.
-Text is UTF-8 validated and limited to 255 bytes, and timeouts are limited to 0–300 seconds.
-A timeout of 0 omits APLT's `idleTimeout`, so DisplayD calculates the duration from the mapped text width; explicit timeouts use `idleTimeout` in milliseconds.
-Explicit text and Sendspin title renders leave DisplayD's native content arbitration in place.
-Sendspin requests metadata on the matrix model and shows `$ARTIST - $TITLE` on playback start and when either value changes; it replaces the marquee with `⏸` for two seconds when playback pauses or stops.
-A future Home Assistant media player add-on can use the same `displayd_media_title` renderer.
-The `display_uppercase` setting (on by default, Home Assistant switch `matrix_display_uppercase`) uppercases only Hassmic's own automatically generated text — the Sendspin and Bluetooth track titles today — while text entered by hand through the `matrix_display_text` entity, its action, or the signed web endpoint is rendered exactly as typed.
-The conversion is UTF-8 safe: ASCII letters and the Latin-1 letters the font map has an upper case glyph for go up (ß as "SS", since the map has no ẞ, and ÿ as Ÿ); ð, ý, þ and anything beyond Latin-1 stay unchanged, and numbers, punctuation, the degree and percent signs, arrows and the weather glyphs pass through as they are.
-The `display_assist_replies` setting (on by default, Home Assistant switch `matrix_display_assist_replies`) puts the facts Assist plainly states on the matrix: when Home Assistant's voice assistant starts its reply, the voice assistant event handler passes the reply text, and the question asked before it when the run is known, to `assistreply.c`, a conservative German/English parser.
-It extracts a temperature in °C or °F (Fahrenheit only where a number's own trailing words say so — "68 Grad Fahrenheit"; never inferred from the value, and a value over the Celsius range of -60..60 with no word stays refused), the day's high and low where the answer states them as a pair ("zwischen … und …" / "between … and …", sorted by value, units checked against each other), and humidity or battery levels as percentages, the subject decided by a keyword in the words around the number or in the question — "45%" after "Wie ist der Akkustand?" is a battery level, while "50 Prozent Regenwahrscheinlichkeit" stays refused because its local words say precipitation — and a temperature carries a weather glyph (☀ ⛅ ☁ 🌧 🌨 🌩 🌬 🌫) when the answer states the conditions; fog ("Nebel", "neblig", "Nebelbildung", "dunstig", "fog", "foggy", "mist", "misty") goes before the generic cloudy words, and a negated condition ("kein Regen", "no rain") does not set its glyph. A decimal comma in the reply becomes a decimal point on the matrix ("22,3 Grad" shows 22.3°C): the font has the point, and one mark reads the same in German and English, while text entered by hand keeps its comma. Known limits: degrees are taken only as a temperature where no direction word stands near ("Windrichtung 45 Grad" is refused), and only one temperature shows from a reply that names several.
-The extracted text holds symbols, digits, °, % and arrows only, never arbitrary words, so a number from an unrelated reply never reaches the display and such answers show nothing; the render obeys `display_text_timeout` (0 lets DisplayD calculate the duration) and the clock returns when it expires, and nothing here disturbs the clock, timer, volume overlay or music renders.
-Known limits: the parsing is deliberately conservative — an answer that states none of those facts shows nothing, only "zwischen/between" pairs give high and low temperatures — and the stock matrix font is finite, so a glyph the font map lacks cannot be shown.
-Unicode code points are accepted as input, but the stock matrix font has a finite glyph set, so unsupported characters may not render as supplied.
-The display power control is a cached desired state because the adapter does not yet subscribe to an authoritative current-state property.
-The registered `displayd` host test covers settings, signed web requests, UTF-8 validation, and ESPHome entity/service framing with a fake native adapter; the `displayd` unit test holds the uppercase conversion to the glyph map in `devices/cheesecake/LEDSegmentConfig.json`, including the buffer's boundary; the `assistreply` unit test holds the German/English extraction (temperatures, degrees with the units they carry, high/low pairs, decimals with one mark, humidity and battery percentages, negated weather, fog and the other weather glyphs) and its rendered bytes, the `glyph_map` unit test holds the fog glyph in `devices/cheesecake/LEDSegmentConfig.json` and the way an update carries the map (bundle.sh, boot.sh, display-map.sh), and `fake_web_displayd.py` covers the switch's entity, page persistence and the reply renders — whole runs, cancelled and failed ones — against the fake DisplayD's trace.
-The standalone on-device helper validates the production adapter's native AIPC initialization, brightness getters/setters, UTF-8 rejection, and APLT queue path, but it does not exercise Home Assistant's text entity or service against the physical device.
-
-### Hassmic volume feedback
-
-Hassmic now publishes the recovered `SpeakerVolumeSet(level, "LOCAL_API")` event after an actual volume change.
-The shared `core_set_volume` path covers the main volume used by the physical buttons, Web UI, ESPHome media player, Sendspin, and Bluetooth absolute-volume updates.
-Independent volume changes from physical buttons, the Web UI, and ESPHome also publish their changed assistant, sounds, timer, or call level.
-Startup restoration does not publish an event for the independent levels.
-The Wyoming protocol has no volume-control command, so there is no Wyoming volume setter to wire.
-DisplayD owns the temporary numeral session and its roughly three-second return to the clock.
-`SpeakerVolumeSet` does not wake the display when its screen gate is off, so the existing native behavior remains visible only while DisplayD's gate is on.
-The persistent daemon and on-device event delivery for these newly wired Hassmic paths have not yet been checked.
-
-The first native clock bridge is implemented and running on the diagnostic device.
-The remaining clock gates are:
-
-1. Observe a fresh authenticated HA time sample pass the root worker's freshness check and confirm that SNTPD emits `new_time` from its existing service identity.
-2. Confirm clock restoration after DisplayD restarts while Hassmic remains running and no display power toggle or HA timezone update follows.
-3. Verify Hassmic's integrated clock and physical-button volume path across cold boot, minute/time-zone boundaries, overlay return, and DisplayD restart without taking ownership of matrix sysfs.
-
-The native clock's readiness contract, physical clock output, screen on/off behavior, and three-second volume overlay are confirmed.
-The exact stock sequence for showing volume with the clock disabled remains unknown: the Alexa `DisplayPower` observer only drives the global screen gate, and the `SpeakerSettingsPublisher` callback only publishes `SpeakerVolumeSet`; the upstream volume interaction path still needs tracing for another transient wake or clock-suppression mechanism.
-The persistent AIPC state needed after a DisplayD restart, complete Home Assistant-to-clock startup, `DIRECTIVE` volume source, APL-T content lifecycle, general brightness API, and restart survival also remain unverified.
-The current evidence does not establish safe concurrent sysfs writes, and Hassmic should continue to leave AW21036 frame writes to DisplayD.
-For the original 2026-11-29 investigation, no service stops/restarts, settings writes, display commands, animations, brightness changes, reboots, power cycles, or WAN accesses were performed.
+The removed adapter used `AipcWrapper` to publish `displayStateChanged` and `RenderAPLTDocument` to stock DisplayD;
+none of it is built or linked today.
+The probe findings below informed the earlier adapter and remain useful only for understanding stock DisplayD:
+brightness readback used the recovered `FOSBrightnessManager` factory and methods from `libBrightnessControllerInterface.so`
+(factory connects to DisplayD service UUID 149; adaptive cause 1, manual cause 2), and the adapter called
+`AipcWrapper::initServer(0)`.  The AIPC `allow hassmic * * *` policy already lets the installed Hassmic domain reach
+`/dev/aipc`, and the 2026-12-20 smoke helper confirmed UTF-8 rejection and APLT sessions restoring the clock.
+Display control and text rendering on the device now go through `display.c`; the current settings and Home Assistant
+entities are documented in [Matrix display](wiki/Matrix-display.md), with tests `make unit-display`, `make
+unit-displaytext`, `make unit-assistreply`, `tests/fake_ha_display.py`, `tests/fake_ha_display_music.py`,
+`tests/fake_ha_clock_migrate.py`, `tests/fake_ha_clock.py` and `make unit-cheesecake_ota`.
 
 ## Repeatable read-only checks
 

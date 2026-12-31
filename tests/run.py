@@ -116,7 +116,6 @@ TESTS = [
     ("screen", [PY, "tests/fake_screen.py"]),
     ("screen-9", [PY, "tests/fake_screen.py", "--legacy"]),
     ("screen-words", [PY, "tests/fake_screen_words.py"]),
-    ("displayd", [PY, "tests/fake_web_displayd.py"]),
     ("display", [PY, "tests/fake_ha_display.py"]),
     ("display-music", [PY, "tests/fake_ha_display_music.py"]),
     ("ma-api", [PY, "tests/fake_ma_api.py"]),

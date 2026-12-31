@@ -378,9 +378,10 @@ when it changes, and a picture only when its dots do.
 `clock_auto_brightness`, `clock_darkest` (page only) and `clock_12h` in the settings page's **Lights › Clock display**
 card; the matching switches, numbers, select and the action `clock_show` in Home Assistant
 ([the clock display](../../docs/wiki/Light-ring.md#echo-dot-with-clock-the-clock-display)). An Echo that ran this fork's
-earlier DisplayD build carries its `display_on`, `display_brightness`, `display_adaptive_brightness` and
+earlier matrix build carries its `display_on`, `display_brightness`, `display_adaptive_brightness` and
 `display_clock_24h` over to `clock_display`, `clock_brightness`, `clock_auto_brightness` and `clock_12h` once, when the
-new keys are not set yet.
+new keys are not set yet; those retired keys are no longer settings of their own and disappear from `state/config` at
+the next save.
 
 ## Reference: the fork's display features
 
@@ -396,16 +397,13 @@ Assistant's text entity or the `matrix_display_text` action, for **Display text 
 and titles move. Timers and `clock_show`'s hold stay above all of them. See
 [Matrix display](../../docs/wiki/Matrix-display.md).
 
-An Echo that ran this fork's earlier DisplayD build carries its `display_on`, `display_brightness`,
-`display_adaptive_brightness` and `display_clock_24h` over to `clock_display`, `clock_brightness`,
-`clock_auto_brightness` and `clock_12h` once, when the new keys are not set yet; `display_uppercase`,
-`display_assist_replies` and `display_text_timeout` keep their values and appear again as before;
-`display_scroll_speed` is new with this port. The old
-`matrix_display`, `matrix_display_adaptive_brightness`, `matrix_display_brightness` and `matrix_display_24_hour_clock`
-entities are replaced by the clock's entities of the same meaning (renamed in Home Assistant; automations on them need
-the `clock_*` names). The retired DisplayD backend (`displayd.c`, `displayd_native.cpp`) stays in the tree for the host
-tests only and is never started on the Echo; the research notes are in
-[`docs/re-displayd-cheesecake.md`](../../docs/re-displayd-cheesecake.md).
+An Echo that ran this fork's earlier matrix build carries `display_uppercase`, `display_assist_replies` and
+`display_text_timeout` over unchanged, and the four retired keys above carry over once as described under the clock
+display; `display_scroll_speed` is new with this port. The old `matrix_display`,
+`matrix_display_adaptive_brightness`, `matrix_display_brightness` and `matrix_display_24_hour_clock` entities are
+replaced by the clock's entities of the same meaning (renamed in Home Assistant; automations on them need the
+`clock_*` names). The earlier DisplayD adapter and its C++ native bridge have been removed; the reverse-engineering
+notes on stock DisplayD are in [`docs/re-displayd-cheesecake.md`](../../docs/re-displayd-cheesecake.md).
 
 [firebreak-guide]: https://github.com/Gamer92000/gamer-firebreak/blob/main/docs/cheesecake.md
 [releases]: https://github.com/weedpump/echo-dot-assist/releases

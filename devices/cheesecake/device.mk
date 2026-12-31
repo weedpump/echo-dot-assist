@@ -11,8 +11,6 @@ LIBS   := libmixerAPI.so libpryon.so libopus.so libz.so
 # ledcontroller with libhmled.so: Home Assistant's light drawn into an animation the LED manager holds (ledshim.c)
 LEDSHIM := 1
 # the clock display: the LED matrix written by the daemon itself (display.c; board.c names the chips' files).
-# The fork's own DisplayD backend (DISPLAYD := 1, displayd.c/displayd_native.cpp) is not built here: only one
-# display driver may drive the matrix (the code stays in the tree for the feature port).
 CLOCK_DISPLAY := src/hassmic/display.c
 # Wi-Fi motion: MediaTek's wlan_mt76x3_sdio.ko (MT7653, a module of its own, on mac80211 here) has gen4m's RX path as
 # athena's driver of that name; kernel 5.4.86 (32-bit ARM, Linaro GCC 4.9), Android's common kernel, config from

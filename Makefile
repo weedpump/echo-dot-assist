@@ -6,9 +6,6 @@ ifeq ($(wildcard devices/$(DEVICE)/device.mk),)
 $(error unknown DEVICE "$(DEVICE)": no devices/$(DEVICE)/device.mk)
 endif
 include devices/$(DEVICE)/device.mk
-# the native DisplayD backend's own stock libraries (device.mk DISPLAYD_LIBS): Amazon's AipcWrapper and libc++.
-# A STUBS=1 build compiles that backend too, against stand-ins of these, as of the model's other stock libraries.
-DISPLAYD_LIBS ?= libPuffinUtils.so libc++.so
 # the light ring: the Dots' LEDs through ledcontroller, or a band on the screen (device.mk)
 RING    ?= src/hassmic/ring.c
 # a screen's UI (screen.h): screen.c runs src/ui/ (libhmui.so, loaded by scripts/device/screen.dex) where there is one
@@ -19,7 +16,6 @@ CLOCK_DISPLAY ?= src/hassmic/display_none.c
 
 NDK     ?= $(CURDIR)/toolchain/android-ndk-r21e
 CC      := $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin/$(TARGET)-clang
-CXX     := $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin/$(TARGET)-clang++
 STOCK   := $(CURDIR)/firmware/$(DEVICE)/rootfs/system/lib
 # STUBS=1: link against stand-ins for the stock libraries, built from devices/$(DEVICE)/stubs/*.syms (tools/mkstubs.sh):
 # same soname, the same function names, empty.  The binaries come out byte-identical; CI builds this way, without the
@@ -151,7 +147,7 @@ DEFS    := -DVERSION='"$(VERSION)"' -DBUILD='"$(BUILD)"' -DBUILD_TIME='"$(BUILD_
            -DPLUGIN_INDEX='"$(PLUGIN_INDEX)"' -DPLUGINS_PUB='"$(PLUGINS_PUB_HEX)"' -DPLUGINS_PUB2='"$(PLUGINS_PUB2_HEX)"' -DPLUGINS_LEAST_INDEX=$(PLUGINS_LEAST_INDEX)LL \
            -DPLUGINS_LEAST_REVOKED=$(PLUGINS_LEAST_REVOKED)LL -DBUILD_EPOCH=$(BUILD_EPOCH)LL $(if $(RELEASE),-DRELEASE) \
            -DINSTALL_METHOD='"$(INSTALL_METHOD)"' -DWIFI_ROAMING=$(WIFI_ROAMING) $(if $(NATIVE_AUDIO_LIPC),-DNATIVE_AUDIO_LIPC) \
-           $(if $(filter 1,$(DISPLAYD)),-DHASSMIC_DISPLAYD) $(if $(filter 1,$(STUBS)),-DHASSMIC_STUBS)
+           $(if $(filter 1,$(STUBS)),-DHASSMIC_STUBS)
 # sdk/: the plugins' wire format (plugmsg.h), the same file their client library has
 CFLAGS  := -O2 -Wall -Wextra -fPIE -Isrc/include -Isdk $(DEFS)
 LDFLAGS := -pie -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--unresolved-symbols=ignore-in-shared-libs
@@ -440,17 +436,12 @@ $(OUT)/libmbedtls.a: $(patsubst $(MBEDTLS_DIR)/library/%.c,$(OUT)/mbedtls/%.o,$(
 	rm -f $@; $(AR_ARM) rcsD $@ $^
 build/libmbedtls-host.a: $(patsubst $(MBEDTLS_DIR)/library/%.c,build/mbedtls-host/%.o,$(MBEDTLS_C))
 	rm -f $@; ar rcsD $@ $^
-HASSMIC := src/hassmic/main.c src/hassmic/wyoming.c src/hassmic/proto_wyoming.c src/hassmic/proto_esphome.c src/hassmic/buttons.c $(RING) $(SCREEN) $(CLOCK_DISPLAY) src/hassmic/displaytext.c src/hassmic/displayd.c src/hassmic/assistreply.c src/hassmic/ringdesign.c src/hassmic/ringlive.c src/hassmic/musiclight.c src/hassmic/ledq.c \
+HASSMIC := src/hassmic/main.c src/hassmic/wyoming.c src/hassmic/proto_wyoming.c src/hassmic/proto_esphome.c src/hassmic/buttons.c $(RING) $(SCREEN) $(CLOCK_DISPLAY) src/hassmic/displaytext.c src/hassmic/assistreply.c src/hassmic/ringdesign.c src/hassmic/ringlive.c src/hassmic/musiclight.c src/hassmic/ledq.c \
            src/hassmic/sendspin.c src/hassmic/mass.c src/hassmic/json.c src/hassmic/arb.c src/hassmic/dropin.c src/hassmic/call.c src/hassmic/duck.c src/hassmic/ringstop.c src/hassmic/ble.c src/hassmic/bleadv.c src/hassmic/ble_crypto.c src/hassmic/a2dp.c src/hassmic/a2dp_codecs.c src/hassmic/hfp.c src/hassmic/scoaudio.c src/hassmic/cvsd.c src/hassmic/msbc.c src/hassmic/sbc.c src/hassmic/btout.c src/hassmic/ota.c src/hassmic/update.c src/hassmic/sources.c src/hassmic/tls.c src/hassmic/http.c src/hassmic/https.c src/hassmic/media_ca.c src/hassmic/adbwifi.c src/hassmic/radio.c src/hassmic/wifi.c src/hassmic/netaddr.c src/hassmic/improv.c src/hassmic/wifimotion.c src/hassmic/wifirssi.c src/hassmic/ultrasound.c src/hassmic/ambtemp.c src/hassmic/jack.c src/hassmic/spkgain.c src/hassmic/ws.c src/hassmic/net.c src/hassmic/noise.c src/hassmic/hash.c src/hassmic/sounds.c src/hassmic/soundpack.c src/hassmic/wakeclip.c src/hassmic/micgain.c src/hassmic/micend.c src/hassmic/wakeauto.c src/hassmic/afemeta.c src/hassmic/wordtail.c src/hassmic/scorebias.c src/hassmic/stopcheck.c src/hassmic/wakealign.c src/hassmic/micdenoise.c src/hassmic/earsup.c src/hassmic/settings.c src/hassmic/web.c src/hassmic/artifacts.c src/hassmic/dha.c src/hassmic/afe_parcel.c src/hassmic/davs.c src/hassmic/diag.c src/hassmic/clock.c src/hassmic/sntp.c src/hassmic/tz.c src/hassmic/apcountry.c src/hassmic/geo.c build/geo_data.c src/hassmic/statefile.c src/hassmic/volcurve.c src/hassmic/resample.c build/web_assets.c \
            src/hassmic/wake.c src/hassmic/wake_mww.c src/hassmic/mww_features.c src/hassmic/mww_model.c src/hassmic/mww_store.c \
            src/hassmic/plugin.c src/hassmic/plugin_store.c src/hassmic/plugin_fetch.c src/hassmic/plugin_index.c src/hassmic/plugin_net.c src/hassmic/logread.c \
            src/third_party/monocypher.c src/third_party/freeaptx.c $(RNNOISE)
 HASSMIC_H := $(wildcard src/hassmic/*.h src/include/*.h) sdk/plugmsg.h build/.build-id
-
-DISPLAYD_NATIVE_OBJ := $(if $(filter 1,$(DISPLAYD)),$(OUT)/displayd_native.o)
-$(OUT)/displayd_native.o: src/hassmic/displayd_native.cpp src/hassmic/displayd_native.h build/.build-id
-	@mkdir -p $(@D)
-	$(CXX) -D_LIBCPP_ABI_NAMESPACE=__1 -std=c++17 -O2 -Wall -Wextra -fPIE -c $< -o $@
 
 # The settings page (web.c), gzip'd into the binary
 WEB := web/index.html:/ web/app.js:/app.js web/crypto.js:/crypto.js web/tar.js:/tar.js web/loudness.js:/loudness.js web/matrix.js:/matrix.js web/ring.js:/ring.js web/plugins.js:/plugins.js web/radio.js:/radio.js
@@ -465,14 +456,9 @@ build/web_assets.c: tools/embed.py $(foreach w,$(WEB),$(firstword $(subst :, ,$(
 
 # SYSLIBS (device.mk): NDK system libraries a backend needs beside the stock ones (-lOpenSLES on checkers): they come
 # with the NDK, so no stubs are needed for them.
-# The native backend's libraries by path, not -L$(STOCK): -L would also take libc, libm, libdl and libunwind from
-# there, and a STUBS build (no stock libc) would then resolve the EABI helpers from compiler-rt where the firmware
-# link took them from the stock libc — the two binaries would differ.
-$(OUT)/hassmic: $(HASSMIC) $(BOARD) $(AUDIO) $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(OUT)/libmbedtls.a $(addprefix $(STOCK)/,$(LIBS)) $(DISPLAYD_NATIVE_OBJ) \
-                $(if $(DISPLAYD_NATIVE_OBJ),$(addprefix $(STOCK)/,$(DISPLAYD_LIBS)) $(STOCK)/libunwind.so)
+$(OUT)/hassmic: $(HASSMIC) $(BOARD) $(AUDIO) $(WAKE) $(SOUND) $(WHISPER) $(HASSMIC_H) $(OUT)/libmbedtls.a $(addprefix $(STOCK)/,$(LIBS))
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) $(MBEDTLS_INC) -Isrc/hassmic $(filter %.c,$^) $(DISPLAYD_NATIVE_OBJ) -o $@ $(LDFLAGS) $(OUT)/libmbedtls.a -lm -ldl $(SYSLIBS) $(addprefix $(STOCK)/,$(LIBS)) \
-	      $(if $(DISPLAYD_NATIVE_OBJ),$(addprefix $(STOCK)/,$(DISPLAYD_LIBS)) $(STOCK)/libunwind.so)
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) -Isrc/hassmic $(filter %.c,$^) -o $@ $(LDFLAGS) $(OUT)/libmbedtls.a -lm -ldl $(SYSLIBS) $(addprefix $(STOCK)/,$(LIBS))
 
 # PC build for protocol tests: file audio backend, no wake word (SIGUSR1 triggers), fake sound and whisper detection, identity of $(DEVICE).
 # An object per file in build/host/, which both PC builds share: one cc over all files compiled them one after the
@@ -558,7 +544,7 @@ export HASSMIC_LOG_TOPICS = all
 # Building blocks of the Sendspin client, checked against reference implementations (aiohttp, python noiseprotocol).
 UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src/hassmic/net.c src/hassmic/logread.c src/hassmic/noise.c src/third_party/monocypher.c build/libmbedtls-host.a
 # One target per test, so make -j unit runs them side by side (tests/run.py does: most of them wait or compile).
-UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck displayd displayd_release assistreply displaytext wakealign wifimotion wifirssi ultrasound ambtemp jack settings_index spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
+UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto afemeta wordtail scorebias stopcheck assistreply displaytext wakealign wifimotion wifirssi ultrasound ambtemp jack settings_index spkgain tz apcountry geo statefile ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed setup_space cheesecake_ota firmware kiosk backlight avahi hasslink stockreset ledc display alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
 	zb_crypto notice triage esphome_version wiki web_peer_labels glyph_map
@@ -699,22 +685,12 @@ unit-scorebias:
 unit-stopcheck:
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/stopcheck_test.c src/hassmic/stopcheck.c -lm -o build/stopcheck_test && build/stopcheck_test
-# the uppercase for auto-generated display text (display_uppercase setting): only what devices/cheesecake/
-# LEDSegmentConfig.json has an upper case glyph for goes up, ß as SS, ÿ as Ÿ, the rest stays; displayd_render
-# itself never uppercases (manual matrix text must survive as typed)
-unit-displayd:
-	@mkdir -p build
-	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/displayd_test.c src/hassmic/displayd.c -lpthread -o build/displayd_test && build/displayd_test
-# the native DisplayD backend in a release build (tools/check-displayd.py): an ARM32 ELF that carries it passes, the
-# ways a build loses it fail, and a bundle with a link-time stand-in fails (the first Cheesecake beta came out dark)
-unit-displayd_release:
-	python3 tests/unit/displayd_release_test.py
 # the Assist reply's facts on the matrix (display_assist_replies setting): the extraction is pure and held to the
 # glyphs devices/cheesecake/LEDSegmentConfig.json has — temperatures with their symbol, a day's high and low, a
 # humidity or battery level, in German and English; anything the reply does not plainly state shows nothing
 unit-assistreply:
 	@mkdir -p build
-	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/assistreply_test.c tests/unit/display_stub.c src/hassmic/assistreply.c src/hassmic/displayd.c -lpthread -o build/assistreply_test && build/assistreply_test
+	cc -O2 -Wall -Wextra -Isrc/hassmic tests/unit/assistreply_test.c src/hassmic/assistreply.c -lpthread -o build/assistreply_test && build/assistreply_test
 # the fog glyph (U+1F32B) in devices/cheesecake/LEDSegmentConfig.json, held to assistreply.c's ICON_FOG, and the way
 # an update carries the map: bundle.sh packs it, boot.sh mounts it with display-map.sh over /system/etc
 unit-glyph_map:
@@ -807,7 +783,7 @@ unit-stockreset:
 # the clock display (cheesecake): display.c on stand-ins of its LED drivers' files, and root's side of them
 unit-display:
 	@mkdir -p build
-	cc -O2 -Wall -Wextra -Isrc/hassmic -DCHECK_S=1 tests/unit/display_test.c src/hassmic/display.c src/hassmic/displaytext.c src/hassmic/json.c src/hassmic/logread.c -lm -lpthread -o build/display_test && build/display_test
+	cc -O2 -Wall -Wextra -Isrc/hassmic -DCHECK_S=1 tests/unit/display_test.c src/hassmic/display.c src/hassmic/displaytext.c src/hassmic/assistreply.c src/hassmic/json.c src/hassmic/logread.c -lm -lpthread -o build/display_test && build/display_test
 	python3 tests/unit/display_root_test.py
 # displaytext.c: the glyph map from LEDSegmentConfig.json, UTF-8, upper casing, layout and the marquee window
 unit-displaytext:
