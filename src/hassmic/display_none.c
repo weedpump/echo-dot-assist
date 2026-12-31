@@ -20,3 +20,17 @@ int  display_show(const char *text, int hold_s, char *err, size_t cap)
     snprintf(err, cap, "this Echo has no clock display");
     return -1;
 }
+int  display_text_valid(const char *text) { (void)text; return 0; }
+int  display_text_show(const char *utf8, int timeout_s, int uppercase)
+{
+    (void)utf8; (void)timeout_s; (void)uppercase;
+    return -1;
+}
+int  display_uppercase(int set) { return set >= 0 ? 0 : 1; }
+int  display_scroll_speed(int set) { return set >= 0 ? 0 : DISPLAY_SCROLL_DEFAULT; }
+void display_music_playing(int source, int on) { (void)source; (void)on; }
+int  display_music_title(int source, const char *artist, const char *title)
+{
+    (void)source; (void)artist; (void)title;
+    return -1;
+}

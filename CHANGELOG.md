@@ -38,6 +38,13 @@ What changed for people using the Echo, newest first. Details and measurements a
   before you speak (issue #248, discussion #411). **An Echo already set up keeps its setting**: if requests end too
   early, set **Voice › Wake sound** to Automatic.
 
+## 2026-12-31 — Echo Dot 5 with clock: matrix text and music titles
+
+- **Matrix display:** the clock display now shows free text from the settings page or Home Assistant
+  (`matrix_display_text`) and music titles from Music Assistant and Bluetooth. Text that fits is shown still; wider
+  text and titles scroll at the new **Scroll speed** setting. **Uppercase music titles** uppercases artist and
+  track names only. See [Matrix display](docs/wiki/Matrix-display.md).
+
 ## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
 
 - **An answered call played only garbled noise on the Echo Show 8 2nd gen** (issue #476). hassmic used a sound connection

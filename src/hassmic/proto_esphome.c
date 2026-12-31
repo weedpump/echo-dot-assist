@@ -138,6 +138,7 @@ enum {
     BLE_RAW_ADV = 93, BLE_SCANNER_STATE = 126, BLE_SCANNER_SET_MODE = 127, LIST_EVENT = 107, EVENT = 108,
     LIST_UPDATE = 116, UPDATE_STATE, UPDATE_COMMAND, LIST_BUTTON = 61, BUTTON_COMMAND = 62,
     LIST_LIGHT = 15, LIGHT_STATE = 24, LIGHT_COMMAND = 32,
+    LIST_TEXT = 97, TEXT_STATE, TEXT_COMMAND,
     DEVICE_CAPS_REQ = 149, DEVICE_CAPS_RESP, SENDSPIN_TOKEN_REQ = 159, SENDSPIN_TOKEN_RESP,
 };
 /* The API version we speak and the ESPHome release we name: esphome_api.h */
@@ -186,10 +187,12 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE,
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
+       KEY_DISPLAY_TEXT_TIMEOUT, KEY_DISPLAY_RENDER_TEXT,
+       KEY_DISPLAY_UPPERCASE, KEY_BT_LEAVE,
        /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
        KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
-       KEY_CLOCK_SHOW };
+       KEY_CLOCK_SHOW, KEY_DISPLAY_SCROLL_SPEED };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -241,6 +244,7 @@ static int stt_run;                     /* lock held: the run asked for starts a
                                          * request begins at its RUN_START, not at a WAKE_WORD_END it never gets */
 static char tts_url[HTTP_URL_MAX];      /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
+static char display_text[256];          /* last manual matrix text; Home Assistant's text entity state */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
 static void home_state(const char *attr, const char *v);
@@ -727,6 +731,10 @@ static void send_setting(int key)       /* lock held */
     case KEY_SCR_LEVEL: case KEY_SCR_ADJUST:
         pb_float(&b, 2, settings_get(settings_find(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust")));
         send_state(NUMBER_STATE, &b); break;
+    case KEY_DISPLAY_TEXT_TIMEOUT: pb_float(&b, 2, settings_get(settings_find("display_text_timeout"))); send_state(NUMBER_STATE, &b); break;
+    case KEY_DISPLAY_RENDER_TEXT: { PB(t, 320); pb_fixed32(&t, 1, key); pb_str(&t, 2, display_text); send_state(TEXT_STATE, &t); } break;
+    case KEY_DISPLAY_UPPERCASE: pb_uint(&b, 2, settings_get(settings_find("display_uppercase"))); send_state(SWITCH_STATE, &b); break;
+    case KEY_DISPLAY_SCROLL_SPEED: pb_float(&b, 2, settings_get(settings_find("display_scroll_speed"))); send_state(NUMBER_STATE, &b); break;
     case KEY_BT_OUT_SEARCH: if (ble_present()) { pb_uint(&b, 2, a2dp_out_searching()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT: if (ble_present()) { pb_uint(&b, 2, a2dp_out_enabled()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT_DELAY: if (ble_present()) { pb_float(&b, 2, a2dp_out_delay(-1)); send_state(NUMBER_STATE, &b); } break;
@@ -834,6 +842,7 @@ static void send_light_states(void)     /* lock held */
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
     send_setting(KEY_LIVE_DESIGN);
     send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST);
+    send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_UPPERCASE); send_setting(KEY_DISPLAY_SCROLL_SPEED);
 }
 
 static void send_light_entities(void)
@@ -944,6 +953,25 @@ static void send_light_entities(void)
           pb_str(&b, 3, "Adaptive brightness adjustment"); pb_str(&b, 5, "mdi:brightness-percent"); pb_float(&b, 6, -100);
           pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
     }
+    /* the matrix's free text: this fork's settings, the text entity and the action (same ids as before) */
+    if (listed(KEY_DISPLAY_UPPERCASE)) {
+        { PB(b, 160); pb_str(&b, 1, "matrix_display_uppercase"); pb_fixed32(&b, 2, KEY_DISPLAY_UPPERCASE); pb_str(&b, 3, "Uppercase music titles");
+          pb_str(&b, 5, "mdi:format-letter-case"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "display_text_timeout"); pb_fixed32(&b, 2, KEY_DISPLAY_TEXT_TIMEOUT); pb_str(&b, 3, "Display text timeout");
+          pb_str(&b, 5, "mdi:timer-outline"); pb_float(&b, 6, 0); pb_float(&b, 7, 300); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
+          pb_str(&b, 11, "s"); pb_uint(&b, 12, 1); send_msg(LIST_NUMBER, &b); }
+        { PB(b, 160); pb_str(&b, 1, "matrix_display_text"); pb_fixed32(&b, 2, KEY_DISPLAY_RENDER_TEXT); pb_str(&b, 3, "Matrix text");
+          pb_str(&b, 5, "mdi:led-matrix"); pb_uint(&b, 9, 255); send_msg(LIST_TEXT, &b); }
+        { PB(b, 192);
+          { PB(arg, 64); pb_str(&arg, 1, "text"); pb_uint(&arg, 2, SVC_STRING); pb_msg(&b, 3, &arg); }
+          pb_str(&b, 1, "matrix_display_text"); pb_fixed32(&b, 2, KEY_DISPLAY_RENDER_TEXT);
+          pb_str(&b, 5, "Render UTF-8 text on the matrix display for the configured timeout (0: automatic)"); send_msg(LIST_SERVICE, &b); }
+    }
+    if (listed(KEY_DISPLAY_SCROLL_SPEED)) {
+        { PB(b, 160); pb_str(&b, 1, "display_scroll_speed"); pb_fixed32(&b, 2, KEY_DISPLAY_SCROLL_SPEED); pb_str(&b, 3, "Scroll speed");
+          pb_str(&b, 5, "mdi:format-text"); pb_float(&b, 6, DISPLAY_SCROLL_MIN); pb_float(&b, 7, DISPLAY_SCROLL_MAX); pb_float(&b, 8, 1);
+          pb_uint(&b, 10, 1); pb_str(&b, 11, "cols/s"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
+    }
     /* separate volumes (main.c): the three beside the media player's, which is the music's; no entity category, controls
      * like the media player's volume */
     static const char *const vol_ids[VOL_KINDS] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };
@@ -987,6 +1015,9 @@ static int listed(int key)
     case KEY_CLOCK_MODE: case KEY_CLOCK_TIMERS: case KEY_CLOCK_12H: case KEY_CLOCK_SHOW: return display_present();
     case KEY_CLOCK_AUTO: return display_present();
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
+    case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_UPPERCASE:
+        return settings_find("display_uppercase") != NULL;          /* display.c's free text */
+    case KEY_DISPLAY_SCROLL_SPEED: return settings_find("display_scroll_speed") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
     case KEY_RING_FILL: case KEY_RING_ROTATION: case KEY_RING_LEDS: return ring_per_led() || ringlive_enabled();
@@ -1410,6 +1441,19 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         snprintf(v, sizeof v, "%d", n < lo ? lo : n > 100 ? 100 : n);
         settings_set(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust", v, e, sizeof e); return;
     }
+    else if (type == SWITCH_COMMAND && key == KEY_DISPLAY_UPPERCASE && listed(key)) {
+        char e[100]; settings_set("display_uppercase", on ? "on" : "off", e, sizeof e); return;
+    }
+    else if (type == NUMBER_COMMAND && key == KEY_DISPLAY_TEXT_TIMEOUT && listed(key)) {
+        char v[8], e[100]; int n = (int)lroundf(num);
+        if (n < 0) n = 0; else if (n > 300) n = 300;
+        snprintf(v, sizeof v, "%d", n); settings_set("display_text_timeout", v, e, sizeof e); return;
+    }
+    else if (type == NUMBER_COMMAND && key == KEY_DISPLAY_SCROLL_SPEED && listed(key)) {
+        char v[8], e[100];
+        int n = (int)lroundf(num); if (n < DISPLAY_SCROLL_MIN) n = DISPLAY_SCROLL_MIN; else if (n > DISPLAY_SCROLL_MAX) n = DISPLAY_SCROLL_MAX;
+        snprintf(v, sizeof v, "%d", n); settings_set("display_scroll_speed", v, e, sizeof e); return;
+    }
     else if (type == NUMBER_COMMAND && key >= KEY_ASSIST_VOLUME && key <= KEY_CALL_VOLUME && listed(key)) {   /* saved, shown: settings.c */
         static const char *const names[] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };
         char v[8], e[80]; snprintf(v, sizeof v, "%d", num < 0 ? 0 : num > 100 ? 100 : (int)lroundf(num));
@@ -1430,6 +1474,30 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     fprintf(stderr, "settings: mic_level=%d noise_reduction=%s mute=%d wake_sound=%d bt_announce=%d dnd=%d bt_lang=%s\n", settings_mic_level(),
             denoise_names[core_mic_denoise(-1)], core_soft_mute(-1), core_wake_sound(-1), core_bt_announce(-1), core_dnd(-1), settings_bt_lang()->code);
     settings_save(); send_setting(key);
+}
+
+static int display_text_set(const char *text)
+{
+    int timeout = settings_get(settings_find("display_text_timeout"));
+    if (display_text_show(text, timeout, 0)) return -1;
+    snprintf(display_text, sizeof display_text, "%s", text);
+    send_setting(KEY_DISPLAY_RENDER_TEXT);
+    return 0;
+}
+
+static void on_text(const unsigned char *p, const unsigned char *end)
+{
+    struct pbf f; unsigned key = 0; char text[256] = ""; int seen = 0, bad = 0;
+    while (pb_next(&p, end, &f)) {
+        if (f.field == 1) key = (unsigned)f.v;
+        else if (f.field == 2 && f.data) {
+            if (seen || f.len >= sizeof text || memchr(f.data, 0, f.len)) bad = 1;
+            else { memcpy(text, f.data, f.len); text[f.len] = 0; seen = 1; }
+        }
+    }
+    if (key != KEY_DISPLAY_RENDER_TEXT || !listed(key)) return;
+    if (!seen || bad || display_text_set(text))
+        fprintf(stderr, "display: text request refused (UTF-8 text up to 255 bytes; timeout 0..300 seconds)\n");
 }
 
 /* The action light_ring_leds: "#rrggbb" (or without "#") per LED from the fill's start, anything else dark.  The light
@@ -2204,8 +2272,9 @@ static void wake_event(const char *event);
 static void wake_result(const char *event) { core_wake_clip_outcome(event); wake_event(event); }
 static void run_ended(void)                                 /* lock held: Home Assistant ended the current run */
 {
-    if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
-    else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
+    if (!tts_expected && core_state() != SPEAKING) {
+        core_pipeline_finish();
+    } else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
 }
 
 /* Lock held, every 200 ms (main.c).  No RUN_START followed a RUN_END taken for a left run's (runs_left): it was the
@@ -2249,7 +2318,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) { cancelled = 0; left_until = 0; }
-    if (type == EV_RUN_START) error_ended = tts_streamed = 0;
+    if (type == EV_RUN_START) { error_ended = tts_streamed = 0; }
     else if (type == EV_RUN_END && run_seen && runs_left) {       /* the run left (or not: tick) */
         runs_left--; run_seen = 0; cancelled = 2; left_until = now_ms() + LEFT_WAIT_MS; return;
     }
@@ -2602,6 +2671,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         if (c >= 0 && clients[c].keyed && tz[0]) screen_tz(tz);
     } break;
     case SELECT_COMMAND: case NUMBER_COMMAND: case SWITCH_COMMAND: if (!plugin_command(type, p, end, c)) on_setting(type, p, end); break;
+    case TEXT_COMMAND: on_text(p, end); break;
     case LIGHT_COMMAND: on_light(p, end); break;
     case BUTTON_COMMAND: { struct pbf f;
         while (pb_next(&p, end, &f)) if (f.field == 1 && f.v == KEY_IDENTIFY) core_identify(); else if (f.field == 1 && f.v == KEY_RESET) core_reset("Home Assistant's button");
@@ -2649,14 +2719,17 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         arb_ha_state(ent, st);
     } break;
     case EXECUTE_SERVICE: {
-        unsigned key = 0; int argn = 0, nc = 0, na = 0, ints[4] = { 0, 0, 0, 0 }, isstr[4] = { 0, 0, 0, 0 }; char args[4][256] = { "", "", "", "" }, colors[RING_LEDS_MAX][16];
+        unsigned early_key = 0;
+        { const unsigned char *q = p; struct pbf g;
+          while (pb_next(&q, end, &g)) if (g.field == 1) { early_key = (unsigned)g.v; break; } }
+        unsigned key = 0; int argn = 0, nc = 0, na = 0, ints[4] = { 0, 0, 0, 0 }, isstr[4] = { 0, 0, 0, 0 }, badarg[4] = { 0, 0, 0, 0 }; char args[4][256] = { "", "", "", "" }, colors[RING_LEDS_MAX][16];
         struct pbf g; char *lines = NULL; size_t nl = 0;        /* a string array whole, one per line (the live ring's frames) */
         while (pb_next(&p, end, &f)) {
             if (f.field == 1) key = (unsigned)f.v;
             else if (f.field == 2 && f.data && argn < 4) {
                 const unsigned char *q = f.data;
                 while (pb_next(&q, f.data + f.len, &g)) {
-                    if (g.field == 4 && g.data) { pbf_str(&g, args[argn], sizeof args[argn]); isstr[argn] = 1; }
+                    if (g.field == 4 && g.data) { pbf_str(&g, args[argn], sizeof args[argn]); isstr[argn] = 1; badarg[argn] |= g.len > sizeof args[argn] - 1 || memchr(g.data, 0, g.len) != NULL; }
                     else if (g.field == 2 && !g.data) ints[argn] = (int)(int32_t)g.v;                     /* legacy int32 */
                     else if (g.field == 5 && !g.data) ints[argn] = (int)((uint32_t)g.v >> 1 ^ -(int32_t)(g.v & 1));   /* sint32 */
                     else if (g.field == 9 && g.data) {                                                   /* string array */
@@ -2682,6 +2755,11 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             if (rc) { char e2[200]; log_private("light ring live: %-s", log_unnamed(e2, sizeof e2, e, key == KEY_LIVE_DESIGN_SVC ? args[0] : "")); }   /* (a design's name, the owner's: kept out) */
             send_live_states();
             free(lines);
+            break;
+        }
+        if (key == KEY_DISPLAY_RENDER_TEXT && listed(key)) {
+            if (argn != 1 || !isstr[0] || badarg[0] || display_text_set(args[0]))
+                fprintf(stderr, "display: text request refused (UTF-8 text up to 255 bytes; timeout 0..300 seconds)\n");
             break;
         }
         free(lines);
