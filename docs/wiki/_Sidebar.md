@@ -20,6 +20,7 @@
 - [Echo Show](Echo-Show.md)
   - [Music on the screen](Echo-Show-music.md)
   - [Kiosk Satellite](Kiosk-Satellite.md)
+- [Matrix display](Matrix-display.md)
 
 **Music and calls**
 - [Music and volume](Music-and-volume.md)
