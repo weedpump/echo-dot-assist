@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-31 — BLE advertising proxy
+
+- **New feature "BLE advertising proxy"** (off by default): sends and receives raw Bluetooth Low Energy
+  advertisements, compatible with ESPHome's BLE advertising proxy interface and integrations such as ha-ble-adv. Works
+  independently of the standard Bluetooth proxy. See [In Home Assistant](docs/wiki/In-Home-Assistant.md#ble-advertising-proxy).
+
 ## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
 
 - **An answered call played only garbled noise on the Echo Show 8 2nd gen** (issue #476). hassmic used a sound connection
