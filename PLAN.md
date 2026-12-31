@@ -3444,10 +3444,15 @@ Run in this order. Each step says what it proves.
       donut and checkers
       with hassmic's HFP (their paths measured only Echo to Echo); cannoli's microphone towards the phone unmuted (the
       trial's -67 dBFS: it was muted, zeros as meant); the phone's voice assistant (AT+BVRA: its audio link is refused
-      without a call now, by design); radar (ebc), cronos, crown (pcm, checkers' links) and athena (pcm by name: its
-      link table not read) set from their firmware, never run; cupcake donut's path (its bootloader's GPIO table muxes
+      without a call now, by design); radar (ebc), cronos, crown (pcm, checkers' links) set from their firmware,
+      never run; athena: below; cupcake donut's path (its bootloader's GPIO table muxes
       the 2nd I2S, its device tree does not), never run; rejecting a waiting call from the Echo (AT+CHLD=0: none of
       its controls does it yet).
+      athena (issue #476, 2026-12-31): on a user's unit calls rang and were rejected, an answered one was garbled noise:
+      the HAL's VOIP_Call_BT_* drive the DAI BT / MRG interface, which no pin state of its device tree selects.  Now
+      I2S3DL3_PLayback / I2S0VUL2_Capture with Audio_I2S0_I2S3_4pin, the pins its device tree does mux (docs/re-hfp.md
+      "The Echo Show 8 2nd gen's pins"; from the firmware).  Open: never run; its /proc/asound/pcm to be added to
+      testdata/hfp; the first of the user's two calls ended within a second of the answer, not explained.
       A real phone (2026-11-25/26, a user's Echo Dot 5 with a Redmi 12C, issue #233): SLC with features 0xf67, mSBC,
       downlink clean (e.g. 4831 frames in, 4827 played, 0 lost, 0 late); the uplink (micAsr, the call's gain and gate)
       heard but quiet from across the room, clearly better at 30 cm, WhatsApp worse than a cellular call; noise
@@ -5588,6 +5593,32 @@ Run in this order. Each step says what it proves.
       and `hassmic-host-screen` (one cc over ~100 files was 42 s each, one file after another; `make -j4 host-tests`
       22.6 s, binaries byte for byte the old ones), and `ci-root/` in the Actions cache per runner image (apt 15 s at
       the median, 242 s at worst).  act: both the miss and the hit (no apt, the build against `ci-root/` alone).
+
+- [x] CI's reruns (2026-12-30).  27 failed jobs in the runs of 2026-12-25 to 30, read one by one; the tests, not
+      hassmic, but for `bt-reconnect` below.  Fixed on main before: wake-sound-auto (3), plugin_broker's worker, plugins-community's login, two of
+      unit-ringlive's.  Pull requests' own, fixed there or not seen on main: setup_firebreak (2), plugins-sync (2),
+      dropin, esphome-timers.  The rest, each fixed in its check: `ring-live` counted kicks at 80
+      where their tops, by the frames' phase against the beat, begin just under it (twice; now a rise over 60 after a
+      fall under 30); `ring-live-acs` asked for the light's colour where the design's was meant (FF3700, not FF3800:
+      it passed on the picture before and failed when the design was quick); `plugins-net` wrote twelve values while
+      its bucket got one back a second (now until one is refused); `hfp` connected before the port was open;
+      `zigbee` took the last run's socket for the new one's, and its failure then hung for 300 s on zigpy's database
+      thread; `arbitration` read a log line that came after what it waited for; `web`'s press came at the very end of
+      the quiet time it was to extend; `arb-ringstop`'s limits had no room for a late datagram; unit-display looked
+      right after a minute changed or before the dot; unit-ringlive's fade and unit-ring_band's second frame had fixed
+      times.  unit-http's `localhost.` is the system resolver's to
+      answer, and once it did not (asked again now).  Common to several: CI's `/tmp` is a disk, a PC's often a tmpfs, so files synced one after another cost
+      seconds there only: a tmpfs in CI too now.  unit's timed tests run after the compiling ones.  One 503 from
+      GitHub as setup-uv read its versions: `.github/actions/uv` asks up to three times.  Not explained: sendspin-9's
+      drift +72.7 ppm where -15 is usual (once, 2026-12-25), and unit-ring_band's failure did not come back with
+      syncs slowed to 0.6 s; if it does with the 20 s frame, look at `rd_apply`.
+      `bt-reconnect` failed once here with twelve tests at a time, and that was hassmic's own (`a2dp.c`): `src_paging`
+      was set after `hci_cmd` had returned, which handles what arrives with the command's status, so a page's end read
+      in the same go was missed and nothing was paged for `PAGE_MS` (15 s).  The speaker's `out.paging` was the same
+      with no time limit at all, the cancel's `src_cancelled` too; all three are set before the command now.  The test
+      sends status and end in one write (failed every time before), for the speaker and the cancel too.  Review found two things
+      that order brought: a page that had ended by itself as the cancel went out passed for a cancelled one (now by its
+      status, 0x02), and a speaker connecting by itself as it was paged was secured at once in place of after 1.5 s.
 
 ## Cannoli local port — 2026-11-13
 
@@ -8629,3 +8660,42 @@ setting that is there at 4-7 % of the looks, the new one at none.
       frames a second for the whole outage, with the screen dark too (as `setup-mode` does).
 - [ ] `tests/fake_ha_offline_ring.py` does not cover Home Assistant's light coming back, a design in the slot, or
       Wyoming (tried by hand in review, they work).
+
+## A phone plugin's answer dropped by the kernel (2026-12-31, issue #508)
+
+- [x] Cause: `nf_conntrack_sip`, assigned by the kernel itself to flows to UDP 5060 (`nf_conntrack_helper` 1, the default
+      of 3.18 and 4.4).  A REGISTER makes an expectation for the Echo's SIP port; a message with SDP makes two, for the audio
+      port rounded down to an even one and the next.  The SIP plugin's ports are 28940 and 28941
+      (where no other plugin took them first): the same port twice, `-EBUSY`, `NF_DROP`, `send` answers EPERM.  On a
+      Dot 2 with plain datagrams (REGISTER, then INVITE with SDP; helper 1):
+
+      | SIP port | Audio port | To port | INVITE |
+      |---|---|---|---|
+      | 45060 | 45061 | 5060 | EPERM |
+      | 45100 | 45101 | 5060 | EPERM |
+      | 45070 | 45072 | 5060 | sent |
+      | 45081 | 45082 | 5060 | sent |
+      | 45090 | 45091 | 5062 | sent |
+
+- [x] `lockdown.sh` `helper_off`: the switch written 0 before the rules are loaded and looked at every 5 s; not in
+      stock-online mode.  By the kernel images: the SIP helper is in the Dot 2, Echo 2, Echo Show 5 (both) and
+      Echo Show 8 (1st gen); the Shows run 4.9, where the switch is 0 by default (not looked at on one).  None in the
+      Dot 3's, Echo Input's, Dot 4's, Echo 4's or Echo Show 8's (2nd gen); the Dot 5s' configurations have it off.
+      The function run on the Dot 2: 1 became 0, the refused pair of ports then sent on a new connection, and stayed
+      refused on the one from before: hence the restart after the update.
+- [ ] A real call on a Dot 2 with this version (the reporter's worked with the switch 0 by hand).
+
+## One hassmic at a time (2026-12-31, issue #507)
+
+- [x] The report (a Dot 2): four hassmic processes, one started as `hassmic -V` to see the version, one `-P wyoming` beside
+      the configured ESPHome, one a zombie with a thread stuck in the kernel; "micAsr delivers nothing (status 112),
+      reopening" for hours, ports "cannot listen yet".  The mixer feeds micAsr to one client only.
+- [x] `instance.c`: a record lock on `state/running`, taken before anything else is touched; the second waits 5 s for one
+      that is ending, then ends with 75, which `main.sh` tries again every 10 s and does not count as a fast exit (five of
+      those put an update back).  A holder that ended but is stuck in the kernel is passed over: root's `main.sh` finds it (`hm_look`), since `/proc` is
+      mounted `hidepid=2` and hides it from hassmic.  hassmic refuses to run as root.  `--version`.
+- [x] On an Echo Dot 2 (2026-12-31): `-V` as root refused (2), as the daemon's user refused (75, naming the pid); the
+      satellite back after a `kill -9`; a made-up zombie that kept the lock (its files shared with a task that lived on):
+      the first start refused, `hm_look` named it, the next one passed it over and its self test passed, 26 s after the
+      service's start.
+- [ ] Why the reporter's first process got stuck: open, a log from a clean boot was asked for.
