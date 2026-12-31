@@ -77,4 +77,14 @@ void ble_serve(const struct ble_server *s);              /* once, before adverti
 void ble_advertise(const void *adv, size_t n, const void *rsp, size_t m);
 void ble_server_notify(int chr);                         /* any thread: the value changed, notify it if subscribed */
 void ble_server_drop(void);                              /* any thread: end the peripheral link */
+
+/* Raw advertising for Home Assistant's BLE advertising proxy (ha-ble-adv).  Each call queues one payload (1..31 bytes)
+ * to be sent `repeat` times for `duration_ms` each, as a non-connectable advertisement (ADV_NONCONN_IND), in queue
+ * order.  Identical adjacent repeats are sent as one continuous burst at an interval of at least 100 ms (older
+ * controllers refuse less) for at least one advertising event; the controller thread stops it by itself.  It pauses
+ * while Improv advertises or a phone is connected to our GATT server; Improv always takes the advertiser back.
+ * Invalid/permanently refused payloads are dropped; temporary HCI failures are retried at most three times.  0 accepted,
+ * -1 refused (bad arguments or queue full).  clear drops the queue and stops the one playing.  Any thread. */
+int  ble_raw_adv(const void *data, size_t len, unsigned duration_ms, unsigned repeat);
+void ble_raw_adv_clear(void);
 #endif

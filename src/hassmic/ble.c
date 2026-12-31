@@ -750,10 +750,216 @@ static atomic_int adv_gen;                      /* bumped by every ble_advertise
 static int adv_applied = -1, advertising;       /* controller thread: the generation the controller has; it advertises */
 static struct timespec adv_failed;              /* when the controller last refused: not again for 5 s */
 
+/* Raw advertising for Home Assistant's BLE advertising proxy (ha-ble-adv, bleadv.c): arbitrary payloads up to 31
+ * bytes, sent as non-connectable advertisements (ADV_NONCONN_IND) for duration_ms each, repeat times, in queue order.
+ * It shares the controller's one legacy advertising instance with Improv (ble_advertise above): Improv has priority
+ * (setup from a phone / an Echo without network), and a phone's link to our GATT server pauses raw advertising; a
+ * paused payload keeps its place and its full duration starts again when the advertiser is free.  The queue is filled
+ * from the API thread and drained here.
+ *
+ * The Echo Dot 3's controller refuses ADV_NONCONN_IND with an advertising interval under 100 ms (0xa0 units) with
+ * HCI 0x12 Invalid HCI Command Parameters (first hardware test 2026-12-30: ha-ble-adv asks for 20-80 ms intervals;
+ * a 200 ms packet worked).  So the interval is at least 0xa0, independent from the requested on-time: identical
+ * adjacent repeats become one continuous burst (repeat * duration, also across ha-ble-adv's split service calls),
+ * whose on-time is at least the interval plus the advertising delay (0..10 ms) and scheduling margin, and starts only
+ * after the controller accepted the HCI parameters, data and enable.  A permanent HCI error or three failed attempts
+ * drop the burst so a bad packet cannot block the FIFO. */
+#define RAW_ADV_MAX 128
+#define RAW_ADV_LEN 31
+#define RAW_ADV_DURATION_MAX 60000
+#define RAW_ADV_MIN_INTERVAL 0xa0               /* 100 ms: older controllers require it for ADV_NONCONN_IND */
+#define RAW_ADV_MAX_INTERVAL 0x4000             /* 10.24 s: legacy advertising interval limit */
+#define RAW_ADV_JITTER_MS 50                    /* advDelay 0..10 ms + scheduling and Disable command margin */
+#define RAW_ADV_TRIES 3                         /* temporary HCI failures per burst, first attempt included */
+#define RAW_ADV_RETRY_MS 100
+struct raw_adv {
+    struct raw_adv *next;
+    unsigned char data[RAW_ADV_LEN];
+    unsigned char len;
+    unsigned duration, repeat;                      /* ms of one payload; repeats left */
+};
+struct raw_burst {
+    unsigned char data[RAW_ADV_LEN];
+    unsigned char len;
+    unsigned duration;                              /* requested per-packet duration */
+    unsigned repeats;                               /* merged repeats, for the log */
+    unsigned tries;
+    unsigned units;                                 /* advertising interval, 0.625 ms units */
+    long long on_ms;                                /* effective continuous on-time */
+};
+static pthread_mutex_t raw_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct raw_adv *raw_head, **raw_tail = &raw_head;    /* raw_lock: queued, in order */
+static unsigned raw_n;                          /* raw_lock: queue entries */
+static atomic_int raw_clear_gen;                /* bumped by ble_raw_adv_clear() */
+static int raw_seen_clear, raw_have, raw_playing;   /* controller thread: raw_have: raw_cur loaded (also while paused) */
+static struct raw_burst raw_cur;                /* controller thread: the burst loaded */
+static long long raw_until, raw_started;        /* mono ms: when the current burst stops, when it was enabled */
+static struct timespec raw_failed;              /* when a temporary HCI failure last occurred */
+
+static void raw_free_queue(void)
+{
+    pthread_mutex_lock(&raw_lock);
+    for (struct raw_adv *e = raw_head, *n; e; e = n) { n = e->next; free(e); }
+    raw_head = NULL; raw_tail = &raw_head; raw_n = 0;
+    pthread_mutex_unlock(&raw_lock);
+}
+
+/* controller thread: take the next payload and merge adjacent identical ones (same bytes, length and duration).
+ * repeat * duration becomes one continuous burst, no stop/start between repeats.  1 loaded, 0 empty, -1 cleared */
+static int raw_load(void)
+{
+    if (atomic_load(&raw_clear_gen) != raw_seen_clear) return -1;
+    pthread_mutex_lock(&raw_lock);
+    if (!raw_head) { pthread_mutex_unlock(&raw_lock); return 0; }
+    struct raw_adv *e = raw_head;
+    memcpy(raw_cur.data, e->data, e->len); raw_cur.len = e->len; raw_cur.duration = e->duration;
+    raw_cur.repeats = 0;
+    unsigned long long requested = 0;
+    while (raw_head && raw_head->len == raw_cur.len && raw_head->duration == raw_cur.duration &&
+           !memcmp(raw_head->data, raw_cur.data, raw_cur.len)) {
+        e = raw_head;
+        requested += (unsigned long long)e->duration * e->repeat;
+        raw_cur.repeats += e->repeat;
+        raw_head = e->next;
+        if (!raw_head) raw_tail = &raw_head;
+        free(e); raw_n--;
+    }
+    pthread_mutex_unlock(&raw_lock);
+    unsigned units = (unsigned)(raw_cur.duration * 1.6);
+    if (units < RAW_ADV_MIN_INTERVAL) units = RAW_ADV_MIN_INTERVAL;
+    if (units > RAW_ADV_MAX_INTERVAL) units = RAW_ADV_MAX_INTERVAL;
+    raw_cur.units = units;
+    long long interval_ms = ((long long)units * 625 + 999) / 1000;      /* 0.625 ms units, rounded up */
+    long long min_on = interval_ms + RAW_ADV_JITTER_MS;
+    raw_cur.on_ms = (long long)requested > min_on ? (long long)requested : min_on;
+    raw_cur.tries = 0;
+    return 1;
+}
+
+/* controller thread: a matching payload queued while its identical burst is still playing (ha-ble-adv splits one
+ * repeated advertisement into service calls) becomes part of the same continuous burst.  1 extended. */
+static int raw_extend(long long *extra)
+{
+    if (atomic_load(&raw_clear_gen) != raw_seen_clear) return 0;
+    int any = 0;
+    pthread_mutex_lock(&raw_lock);
+    while (raw_head && raw_head->len == raw_cur.len && raw_head->duration == raw_cur.duration &&
+           !memcmp(raw_head->data, raw_cur.data, raw_cur.len)) {
+        struct raw_adv *e = raw_head;
+        long long add = (long long)e->duration * e->repeat;
+        raw_cur.repeats += e->repeat;
+        raw_cur.on_ms += add;
+        *extra += add;
+        raw_head = e->next;
+        if (!raw_head) raw_tail = &raw_head;
+        free(e); raw_n--; any = 1;
+    }
+    pthread_mutex_unlock(&raw_lock);
+    return any;
+}
+
+/* Raw advertising while allowed (no Improv advertising wanted, no phone on our GATT server, and Improv is not
+ * enabled right now).  -1: controller gone. */
+static int raw_upkeep(int allowed)
+{
+    int cg = atomic_load(&raw_clear_gen);
+    if (cg != raw_seen_clear) {
+        raw_seen_clear = cg;
+        if (raw_playing) {
+            unsigned char off = 0;
+            if (cmd(OP_LE_ADV_ENABLE, &off, 1) < 0) return -1;
+            raw_playing = 0;
+            LOGT(LOG_BLUETOOTH, "bluetooth: raw advertising end: %u bytes after %lld ms (cleared)\n",
+                    raw_cur.len, mono_ms() - raw_started);
+        }
+        raw_have = 0; raw_until = raw_started = 0; raw_failed.tv_sec = 0;
+        return 0;
+    }
+    long long t = mono_ms();
+    if (raw_playing) {
+        if (allowed && t < raw_until) {
+            long long extra = 0;
+            if (raw_extend(&extra)) {
+                raw_until += extra;
+                LOGT(LOG_BLUETOOTH, "bluetooth: raw advertising extended by %lld ms (%u repeats merged)\n", extra, raw_cur.repeats);
+            }
+            if (t < raw_until) return 0;
+        }
+        unsigned char off = 0;
+        if (cmd(OP_LE_ADV_ENABLE, &off, 1) < 0) return -1;
+        raw_playing = 0;
+        LOGT(LOG_BLUETOOTH, "bluetooth: raw advertising end: %u bytes after %lld ms%s\n",
+                raw_cur.len, t - raw_started, allowed ? "" : " (paused)");
+        if (!allowed) return 0;                 /* paused: raw_have keeps the burst, its on-time starts again later */
+        raw_have = 0;                           /* its time is up: next queued burst */
+    }
+    if (!allowed) return 0;
+    for (;;) {
+        if (!raw_have) {
+            int r = raw_load();
+            if (r <= 0) return 0;
+            raw_have = 1;
+        }
+        if (raw_failed.tv_sec && ms_since(&raw_failed) < RAW_ADV_RETRY_MS) return 0;
+        unsigned char par[15] = { 0 }, a[32] = { 0 }, r[32] = { 0 }, on = 1;
+        put16(par, raw_cur.units); put16(par + 2, raw_cur.units);
+        par[4] = 0x03;                              /* ADV_NONCONN_IND */
+        par[13] = 7;                                /* all three advertising channels */
+        a[0] = (unsigned char)raw_cur.len; memcpy(a + 1, raw_cur.data, raw_cur.len);
+        unsigned op = OP_LE_ADV_PARAMS;
+        int st = cmd(op, par, 15);
+        if (st == 0) { op = OP_LE_ADV_DATA; st = cmd(op, a, 32); }
+        if (st == 0) { op = OP_LE_SCAN_RSP; st = cmd(op, r, 32); }
+        if (st == 0) { op = OP_LE_ADV_ENABLE; st = cmd(op, &on, 1); }
+        if (st < 0) return -1;
+        if (st) {
+            raw_cur.tries++;
+            int permanent = st == 0x01 || st == 0x12 || st == 0x20;     /* unknown, invalid parameters, unsupported */
+            int drop = permanent || raw_cur.tries >= RAW_ADV_TRIES;
+            if (drop)
+                fprintf(stderr, "bluetooth: raw advertising failed: command %04x, HCI status 0x%02x, attempt %u/%u (%s, packet dropped)\n",
+                        op, st, raw_cur.tries, RAW_ADV_TRIES, permanent ? "permanent" : "retries exhausted");
+            else
+                fprintf(stderr, "bluetooth: raw advertising failed: command %04x, HCI status 0x%02x, attempt %u/%u (temporary, retrying in %u ms)\n",
+                        op, st, raw_cur.tries, RAW_ADV_TRIES, RAW_ADV_RETRY_MS);
+            if (drop) {
+                raw_have = 0; raw_failed.tv_sec = 0;
+                continue;                       /* do not let a bad packet block the FIFO */
+            }
+            now(&raw_failed);
+            return 0;
+        }
+        raw_failed.tv_sec = 0;
+        t = mono_ms();                          /* on-time starts only after HCI parameters, data and enable succeeded */
+        raw_started = t;
+        raw_until = t + raw_cur.on_ms;
+        raw_playing = 1;
+        LOGT(LOG_BLUETOOTH, "bluetooth: raw advertising start: %u bytes, %u repeat%s, interval %.2f ms (%u), on for %lld ms\n",
+                raw_cur.len, raw_cur.repeats, raw_cur.repeats == 1 ? "" : "s", raw_cur.units * 0.625, raw_cur.units, raw_cur.on_ms);
+        return 0;
+    }
+}
+
+/* ms until raw upkeep is wanted, -1 none: the current burst's end, or the retry after a temporary refusal */
+static int raw_wake_in(void)
+{
+    if (atomic_load(&raw_clear_gen) != raw_seen_clear) return 0;
+    if (raw_playing) {
+        long long d = raw_until - mono_ms();
+        return d > 0 ? (int)d + 1 : 0;
+    }
+    if (raw_have && raw_failed.tv_sec) {
+        long long d = RAW_ADV_RETRY_MS - ms_since(&raw_failed);
+        if (d > 0) return (int)d + 1;
+        return 0;
+    }
+    return -1;
+}
+
 /* Advertising as asked, while no phone is connected (the controller stops when one connects).  -1: controller gone.
  * On again by itself when the phone's link ends, with the data last set: whoever ends a link to have none after
  * it clears the data first (ble.h; improv.c's M_OFF.  It set the data to none after the link's end, and a phone
- * that connected again in between was served outside every mode) */
+ * that connected again in between was served outside every mode).  Raw advertising shares the advertiser after it. */
 static int adv_upkeep(void)
 {
     int g = atomic_load(&adv_gen), want, st;
@@ -762,28 +968,43 @@ static int adv_upkeep(void)
     want = adv_n > 0 && conns[SRV].state == C_FREE;
     a[0] = (unsigned char)adv_n; memcpy(a + 1, adv_data, adv_n); r[0] = (unsigned char)rsp_n; memcpy(r + 1, rsp_data, rsp_n);
     pthread_mutex_unlock(&adv_lock);
-    if (g == adv_applied && want == advertising) return 0;
-    if (want && !advertising && adv_failed.tv_sec && ms_since(&adv_failed) < 5000) return 0;
-    if (advertising) {
+    if (want && raw_playing) {                  /* Improv takes the advertiser back; the raw burst pauses */
         unsigned char off = 0;
         if (cmd(OP_LE_ADV_ENABLE, &off, 1) < 0) return -1;
-        advertising = 0;
+        raw_playing = 0;
+        LOGT(LOG_BLUETOOTH, "bluetooth: raw advertising end: %u bytes after %lld ms (paused for Improv)\n",
+                raw_cur.len, mono_ms() - raw_started);
     }
-    adv_applied = g;
-    if (!want) return 0;
-    /* ADV_IND every 100..150 ms on all three channels, public address, no filter: what ESPHome's Improv does */
-    unsigned char par[15] = { 0xa0, 0, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0 }, on = 1;
-    if ((st = cmd(OP_LE_ADV_PARAMS, par, 15)) == 0 && (st = cmd(OP_LE_ADV_DATA, a, 32)) == 0 &&
-        (st = cmd(OP_LE_SCAN_RSP, r, 32)) == 0) st = cmd(OP_LE_ADV_ENABLE, &on, 1);
-    if (st < 0) return -1;
-    if (st) {
-        if (!adv_failed.tv_sec) fprintf(stderr, "bluetooth: advertising refused, HCI status 0x%02x (command %04x); again every 5 s\n", st, cc_op);
-        now(&adv_failed);
-        return 0;
+    if (g != adv_applied || want != advertising) {
+        if (want && !advertising && adv_failed.tv_sec && ms_since(&adv_failed) < 5000) {
+            /* refused before: tried again in a while */
+        } else {
+            if (advertising) {
+                unsigned char off = 0;
+                if (cmd(OP_LE_ADV_ENABLE, &off, 1) < 0) return -1;
+                advertising = 0;
+            }
+            adv_applied = g;
+            if (want) {
+                /* ADV_IND every 100..150 ms on all three channels, public address, no filter: what ESPHome's Improv does */
+                unsigned char par[15] = { 0xa0, 0, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0 }, on = 1;
+                if ((st = cmd(OP_LE_ADV_PARAMS, par, 15)) == 0 && (st = cmd(OP_LE_ADV_DATA, a, 32)) == 0 &&
+                    (st = cmd(OP_LE_SCAN_RSP, r, 32)) == 0) st = cmd(OP_LE_ADV_ENABLE, &on, 1);
+                if (st < 0) return -1;
+                if (st) {
+                    if (!adv_failed.tv_sec) fprintf(stderr, "bluetooth: advertising refused, HCI status 0x%02x (command %04x); again every 5 s\n", st, cc_op);
+                    now(&adv_failed);
+                    return 0;
+                }
+                if (adv_failed.tv_sec) fprintf(stderr, "bluetooth: advertising\n");
+                adv_failed.tv_sec = 0; advertising = 1;
+            }
+        }
     }
-    if (adv_failed.tv_sec) fprintf(stderr, "bluetooth: advertising\n");
-    adv_failed.tv_sec = 0; advertising = 1;
-    return 0;
+    /* Paused for the same reasons scanning is (A2DP audio, a connection being set up), and while Improv advertises or
+     * a phone holds our GATT server link. */
+    return raw_upkeep(!want && !advertising && conns[SRV].state == C_FREE && !a2dp_streaming() &&
+                      !in_state(C_WAIT) && !in_state(C_CONNECTING));
 }
 
 /* ---------------------------------------------------------------- bonds and pairing */
@@ -1499,6 +1720,7 @@ static void drop_all(void)                                  /* controller lost: 
 {
     if (conns[SRV].state != C_FREE) srv_gone(&conns[SRV]);
     advertising = 0; adv_applied = -1;                      /* a new controller knows nothing of it */
+    raw_free_queue(); raw_have = raw_playing = 0; raw_until = 0; raw_failed.tv_sec = 0;
     for (int i = 0; i < BLE_MAX_CONN; i++) if (conns[i].state != C_FREE) {
         conn_end(&conns[i], HCI_E_TIMEOUT);
     }
@@ -1561,6 +1783,8 @@ static void *thread(void *arg)
             int wait = busy ? 500 : nbatch ? 100 : -1;
             int pg = a2dp_wake_in();                        /* a source to call back (a2dp.c): minutes away, maybe */
             if (pg >= 0 && (wait < 0 || pg < wait)) wait = pg;
+            int rw = raw_wake_in();                         /* a raw advertisement ending, or its retry */
+            if (rw >= 0 && (wait < 0 || rw < wait)) wait = rw;
             if (quiet && (wait < 0 || qleft < wait)) wait = (int)qleft + 1;          /* back to scanning when the pause ends */
             /* left unreported by the pause just ended: told within 100 ms (the next pass), not at the next packet */
             if (!quiet && now_sc != told && (wait < 0 || wait > 100)) wait = 100;
@@ -1656,6 +1880,28 @@ void ble_advertise(const void *adv, size_t n, const void *rsp, size_t m)
 
 void ble_server_notify(int chr) { if (chr >= 0 && chr < BLE_SRV_CHR) { atomic_fetch_or(&notify_due, 1u << chr); poke(); } }
 void ble_server_drop(void) { atomic_store(&drop_srv, 1); poke(); }
+
+int ble_raw_adv(const void *data, size_t len, unsigned duration_ms, unsigned repeat)
+{
+    if (!data || len < 1 || len > RAW_ADV_LEN || duration_ms < 1 || duration_ms > RAW_ADV_DURATION_MAX || repeat < 1 || repeat > 255) return -1;
+    struct raw_adv *e = calloc(1, sizeof *e);
+    if (!e) return -1;
+    e->len = (unsigned char)len; memcpy(e->data, data, len);
+    e->duration = duration_ms; e->repeat = repeat;
+    pthread_mutex_lock(&raw_lock);
+    if (raw_n >= RAW_ADV_MAX) { pthread_mutex_unlock(&raw_lock); free(e); return -1; }
+    *raw_tail = e; raw_tail = &e->next; raw_n++;
+    pthread_mutex_unlock(&raw_lock);
+    poke();
+    return 0;
+}
+
+void ble_raw_adv_clear(void)
+{
+    raw_free_queue();
+    atomic_fetch_add(&raw_clear_gen, 1);
+    poke();
+}
 
 /* hci.h: for a2dp.c on this thread */
 int hci_cmd(unsigned op, const void *par, unsigned n) { return cmd(op, par, n); }
