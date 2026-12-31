@@ -55,9 +55,8 @@ int display_upper(char *out, size_t outsz, const char *in);
 /* Lays TEXT out in F: 0 ok, -1 when the text is not UTF-8, too long or has more glyphs than a line holds.
  * UPPERCASE: display_upper first (manual text passes 0).  Variation selectors U+FE0E/U+FE0F are skipped (the map has
  * one glyph per code point); a glyph the map lacks is tried as its upper case, else drawn as '?' (or a blank).
- * Spacing: one empty column between glyphs and a two-column space; when that is wider than the 21 columns, a compact
- * layout (no column between glyphs, a one-column space) is tried, so a line that still fits is shown statically
- * instead of scrolling.  Only a line too wide for both scrolls. */
+ * Glyphs sit one empty column apart (the space two columns wide), as the stock font is laid out; a line wider than
+ * the 21 columns scrolls. */
 int display_line_build(const struct display_font *f, const char *text, int uppercase, struct display_line *out);
 
 /* Draws LINE into CANVAS (display.c's 5 x 21 picture): centred when it fits (and SHIFT is 0), else the marquee's

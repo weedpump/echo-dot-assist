@@ -11,8 +11,9 @@ comes with the update and is mounted at every start (and used by Hassmic's own t
 > scrolls across it once and then the clock returns; a timer counts down on it, a volume change shows the level for
 > three seconds, and the **Lights** page has a **Clock display** card, a **Matrix display** card (uppercase, Assist
 > replies, scroll speed) and a **Matrix text** card where you choose what it does. Text that fits is shown still, not
-> scrolled. Assist replies show weather, high and low, a humidity or a battery level — and nothing at all when the
-> answer states no such fact. The clock's own settings are in
+> scrolled; wider text keeps the stock font's spacing and scrolls. Assist replies show weather, high and low, a
+> humidity or a battery level while the answer is spoken — and nothing at all when the answer states no such fact.
+> The clock's own settings are in
 > [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display).
 
 - [Which Echos](#which-echos)
@@ -41,16 +42,18 @@ Whichever Hassmic decides is most important; what shows for a while returns to w
 | what an automation sent with `clock_show` | the action's text while its hold lasts (a temperature with its unit, a weather icon, both) |
 | a volume number | the volume changes (keys, page or Home Assistant), for three seconds |
 | text you send | through the **Matrix text** card, Home Assistant's text entity or action, for **Display text timeout** seconds |
-| what Assist answered | with **Show Assist replies** on, when the answer states a fact the display can show |
+| what Assist answered | with **Show Assist replies** on, while the spoken reply plays, when the answer states a fact the display can show |
 | a music title | Music Assistant plays here, or a phone plays over Bluetooth; `Artist - Title` scrolls one full pass (3 seconds when it fits), then the clock returns; the next track shows it again |
 | `⏸` | music pauses or stops, for two seconds, then the clock returns |
 | the clock | nothing else shows; 24- or 12-hour, or the temperature face taking turns with the last `clock_show` text (see [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)) |
 
-A text or a reply stays for **Display text timeout**; at 0 Hassmic judges its time from its width (3 seconds when it fits,
-one full scroll through otherwise). Text that fits the 21 columns at the usual spacing, or at compact spacing without
-blank columns between glyphs, is shown still instead of scrolling. A music title shows one full pass (or 3 seconds when
-it fits) and then the clock returns while the music plays on; a new track shows its title again. While a timer, a
-`clock_show` hold or the volume hides a title, its time stands still and it finishes its pass when it returns.
+A text from **Matrix text** stays for **Display text timeout**; at 0 Hassmic judges its time from its width (3 seconds
+when it fits, one full scroll through otherwise). Text that fits the 21 columns keeps still; wider text keeps the
+stock font's one-column gaps between glyphs and scrolls. An Assist reply stays while the answer is spoken and returns
+to the clock when its playback ends (a cancelled or failed request clears it at once). A music title shows one full
+pass (or 3 seconds when it fits) and then the clock returns while the music plays on; a new track shows its title
+again. While a timer, a `clock_show` hold or the volume hides a title, its time stands still and it finishes its
+pass when it returns.
 
 ## The Lights page
 
@@ -65,7 +68,8 @@ entities; [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)); th
 
 Text from the **Matrix text** card, the **Matrix text** entity in Home Assistant and the action `matrix_display_text`
 all show the same way, for **Display text timeout** seconds. Text you type yourself is shown exactly as typed, capitals
-or not; **Uppercase display text** applies to the titles Hassmic generates itself.
+or not; **Uppercase display text** applies to the titles Hassmic generates itself. Assist replies are not cut by that
+timeout: they stay while the reply is played.
 
 ## Music titles
 

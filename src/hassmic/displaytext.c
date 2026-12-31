@@ -229,8 +229,6 @@ int display_line_build(const struct display_font *f, const char *text, int upper
         if (display_upper(tmp, sizeof tmp, text) < 0) return -1;
         text = tmp;
     }
-    const struct display_glyph *gs[DISPLAY_LINE_MAX];
-    int ng = 0, space_w = 2;
     const char *p = text, *end = text + strlen(text);
     while (p < end) {
         uint32_t cp;
@@ -241,25 +239,10 @@ int display_line_build(const struct display_font *f, const char *text, int upper
         char cbuf[8] = { 0 };
         const struct display_glyph *g = lookup_or_fallback(f, cp, cbuf);
         if (!g) continue;
-        if (ng >= DISPLAY_LINE_MAX) return -1;
-        gs[ng++] = g;
-    }
-    if (ng) { const struct display_glyph *sp = display_font_glyph(f, ' '); if (sp && sp->width) space_w = sp->width; }
-    /* spacing: normal when it fits, else compact (no gap, one-column space), else normal for the marquee */
-    int gap = 1, sw = space_w;
-    long long wd = ng > 1 ? ng - 1 : 0;
-    for (int i = 0; i < ng; i++) wd += !strcmp(gs[i]->ch, " ") ? sw : gs[i]->width;
-    if (wd > DISPLAY_TEXT_COLS) {
-        long long wc = 0;
-        for (int i = 0; i < ng; i++) wc += !strcmp(gs[i]->ch, " ") ? 1 : gs[i]->width;
-        if (wc <= DISPLAY_TEXT_COLS) { gap = 0; sw = 1; }
-    }
-    out->n = 0; out->width = 0;
-    for (int i = 0; i < ng; i++) {
-        const struct display_glyph *g = gs[i];
-        if (out->n) out->width += gap;
+        if (out->n >= DISPLAY_LINE_MAX) return -1;
+        if (out->n) out->width++;                                  /* one empty column between glyphs */
         out->g[out->n] = g; out->x[out->n] = out->width; out->n++;
-        out->width += !strcmp(g->ch, " ") ? sw : g->width;
+        out->width += g->width;
     }
     return 0;
 }

@@ -17,10 +17,12 @@ What changed for people using the Echo, newest first. Details and measurements a
   brightness**, **Clock face**, **Timers on the clock**, **12-hour clock** and the `clock_show` action; the earlier
   `matrix_display`, `matrix_display_adaptive_brightness`, `matrix_display_brightness` and
   `matrix_display_24_hour_clock` entities remain replaced by those, so automations on them need the `clock_*` names.
-- **Text that fits no longer scrolls:** a line that needs the compact spacing to fit the 21 columns (such as
-  `21.6°C`) is shown still; only text too wide for that scrolls.
+- **Assist replies stay while the answer is spoken:** a fact from Assist (`21.7°C`, `☀ 12°C`, `45%`) is shown from
+  the start of the reply until its playback ends, then the clock returns; a cancelled or failed request clears it at
+  once. **Display text timeout** still sets how long text sent through **Matrix text** stays.
 - **New setting "Scroll speed"** (settings page and Home Assistant number entity `display_scroll_speed`, 1–20 columns
-  per second, default 6): how fast long text and music titles scroll. Changes apply at once.
+  per second, default 6): how fast long text and music titles scroll. Changes apply at once. Text keeps the stock
+  font's glyph spacing and scrolls when it is wider than the 21 columns; it is not squeezed to fit.
 - **Music titles scroll once, then the clock returns** while the music keeps playing; a new track shows its title
   again, and a title that fits stays for three seconds. A timer, `clock_show` hold or volume overlay pauses the
   title's time and it finishes its pass afterwards.

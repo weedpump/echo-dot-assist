@@ -401,11 +401,9 @@ static void texts(void)
     usleep(1800000); check(settled() && canvas_is("ab", 0, 0), "timeout 0: still there after 1.8 s");
     check(wait_away("ab", 0, 4500), "timeout 0: gone after its 3 s (the face back)");
 
-    /* 21.6°C fits at compact spacing (23 columns with gaps, 18 without): static, not a loop */
-    check(!display_text_show("21.6\xc2\xb0" "C", 2, 0) && wait_canvas("21.6\xc2\xb0" "C", 0, 0, 1500),
-          "21.6°C fits compactly and is shown still");
-    usleep(600000);
-    check(settled() && canvas_is("21.6\xc2\xb0" "C", 0, 0), "21.6°C is still the same picture after 0.6 s (no marquee)");
+    /* 21.6°C is 23 columns with the stock spacing: it scrolls rather than squeezing glyphs together */
+    check(!display_text_show("21.6\xc2\xb0" "C", 2, 0) && wait_scroll("21.6\xc2\xb0" "C", 0, 1500),
+          "21.6°C keeps its glyph gaps and scrolls");
     check(wait_away("21.6\xc2\xb0" "C", 0, 3000), "after its 2 s the face is back");
 
     /* the scroll speed is a setting (1..20 columns a second, default 6), clamped */
@@ -620,11 +618,16 @@ static void assist(void)
     display_start();
     check(until(settled, 3000) && !dark(), "assist: the face first");
 
-    /* the reply's fact: 45% fits centred, ☀ 12°C just fits compactly and is still, a longer fact scrolls */
+    /* the reply's fact: 45% fits centred, the symbol with its temperature scrolls with normal glyph gaps */
     check(display_assist_show("45%", 3) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% drawn centred");
-    check(display_assist_show(fact, 3) == 0 && wait_canvas(fact, 0, 0, 2500), "assist: ☀ 12°C fits compactly (21 columns), still");
-    check(display_assist_show("\xe2\x98\x80 12.5\xc2\xb0" "C", 3) == 0 && wait_scroll("\xe2\x98\x80 12.5\xc2\xb0" "C", 0, 2500),
-          "assist: ☀ 12.5°C is too wide and scrolls");
+    check(display_assist_show(fact, 3) == 0 && wait_scroll(fact, 0, 2500), "assist: ☀ 12°C scrolls");
+    /* held until cleared (-1): stays past a timeout's time, scrolls on */
+    check(display_assist_show(fact, -1) == 0 && wait_scroll(fact, 0, 2500), "assist: held ☀ 12°C shown");
+    usleep(1500000);
+    check(settled() && canvas_some_shift(fact, 0), "assist: held fact still shown after 1.5 s");
+    display_assist_clear();
+    check(wait_away(fact, 0, 2500), "assist: clear takes the held fact away");
+    display_assist_clear();
     /* a timeout of its own returns to the face, and clear takes it away at once */
     check(display_assist_show("45%", 2) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% for 2 s");
     check(wait_away("45%", 0, 4000), "assist: gone after its 2 s");
@@ -652,7 +655,8 @@ static void assist(void)
     check(!display_show("8", 2, e, sizeof e) && wait_canvas("8", 0, 0, 1500), "assist: clock_show's hold is above");
     check(wait_canvas("AB", 0, 0, 3500), "assist: the text below returns after the hold");
     /* empty and invalid facts refused */
-    check(display_assist_show("", 2) == -1 && display_assist_show("\xff", 2) == -1, "assist: empty and invalid refused");
+    check(display_assist_show("", 2) == -1 && display_assist_show("\xff", 2) == -1
+          && display_assist_show("45%", -2) == -1, "assist: empty, invalid and timeout -2 refused");
     display_font_free(&tfont);
 }
 

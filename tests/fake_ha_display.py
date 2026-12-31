@@ -33,23 +33,14 @@ def _load_font():
 FONT = _load_font()
 
 def _layout(text):
-    chs = []
+    glyphs = []
+    width = 0
     for ch in text:
         if ch in ("\ufe0e", "\ufe0f"): continue
         g = FONT.get(ch) or FONT.get(ch.upper()) or FONT.get("?") or FONT.get(" ")
         if not g: continue
-        chs.append((ch, g))
-    space_w = FONT.get(" ", (2, []))[0]
-    normal = sum(space_w if ch == " " else g[0] for ch, g in chs) + max(0, len(chs) - 1)
-    if normal <= 21: gap, sw = 1, space_w
-    else:
-        compact = sum(1 if ch == " " else g[0] for ch, g in chs)
-        gap, sw = (0, 1) if compact <= 21 else (1, space_w)
-    glyphs = []
-    width = 0
-    for ch, g in chs:
-        if glyphs: width += gap
-        glyphs.append((g, width)); width += sw if ch == " " else g[0]
+        if glyphs: width += 1
+        glyphs.append((g, width)); width += g[0]
     return glyphs, width
 
 def _draw(text, shift):
@@ -160,14 +151,13 @@ async def main(e):
     check(st == 200 and res == {"queued": True, "timeout": 4}, f"web API: queued with the timeout ({res})")
     check(await wait_text(text), "web API: Café drawn from the glyph map, centred")
     check(await wait_base(base, 6), "web API: after 4 s the face is back")
-    # 21.6°C is 23 columns with the usual gap and 18 compact: shown still rather than scrolling
+    # 21.6°C keeps the stock glyph gaps (23 columns > 21): it scrolls rather than being squeezed together
     body = json.dumps({"text": "21.6\u00b0C"}).encode()
     st, _, _ = b.call("POST", "/api/display/text", body)
-    check(st == 200 and await wait_text("21.6\u00b0C"), "web API: 21.6°C fits compactly and is shown")
-    still = [("".join(row)) for row in _draw("21.6\u00b0C", 0)]
+    check(st == 200 and await wait_text("21.6\u00b0C"), "web API: 21.6°C shown with normal glyph spacing (scrolling)")
     await asyncio.sleep(0.6)
-    check(_canvas() == still, "21.6°C stays still across 0.6 s (no marquee)")
-    check(await wait_base(base, 6), "web API: the still 21.6°C returns to the face after its 4 s")
+    check(_canvas() is not None, "21.6°C drawn")
+    check(await wait_base(base, 6), "web API: 21.6°C returns to the face after its 4 s")
     body = json.dumps({"text": "Caf\xe9 \u2601\ufe0f"}).encode()
     st, _, _ = b.call("POST", "/api/display/text", body)
     check(st == 200 and await wait_text("Caf\xe9 \u2601"), "web API: the variation selector is skipped, the line scrolls")
@@ -206,25 +196,31 @@ async def main(e):
     await wait_base(base, 5)
 
     # Assist replies over the voice pipeline: weather with its symbol, fog with a normalised decimal, and nothing for
-    # other replies; a cancelled run takes its fact away; error shows nothing
+    # other replies; a reply stays while its answer plays (even past the text timeout), a cancelled run takes its fact
+    # away at once; error shows nothing
     cli, va = ha.cli, ha.va
     await wait_base(base, 6)
+    check(b.set(**{"display_text_timeout": 1}).get("applied") == 1, "text timeout 1 s for the Assist playback check")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
-    check(await wait_text("\u2600 12\xb0C", 4), "Assist reply: ☀ 12°C fits compactly and is shown")
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
+    check(await wait_text("\u2600 12\xb0C", 4), "Assist reply: ☀ 12°C shown with normal glyph spacing")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
-    check(await wait_base(base, 6), "the reply's fact returns to the face after its timeout")
+    await asyncio.sleep(1.4)
+    check(await wait_text("\u2600 12\xb0C", 1), "Assist reply stays while its 3 s answer plays (past the 1 s text timeout)")
+    check(await wait_base(base, 6), "when the reply's playback ends its fact returns to the face")
 
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Es ist neblig bei 5,5 Grad."})
     check(await wait_text("\U0001f32b 5.5\xb0C", 4), "Assist reply: fog glyph and the decimal point (5,5 -> 5.5)")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/a.wav"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
-    await wait_base(base, 6)
+    await sync(cli)
+    check(await wait_base(base, 5), "after the 0.5 s playback the fact returns to the face")
 
     # a failed run shows nothing
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)

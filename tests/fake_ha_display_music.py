@@ -30,22 +30,13 @@ for _k, _dots in __import__("json").load(open(f"{ROOT}/devices/cheesecake/LEDSeg
     FONT[_k] = (len(_cols), _cols)
 
 def _layout(text):
-    chs, glyphs = [], []
+    glyphs, width = [], 0
     for ch in text:
         if ch in ("\ufe0e", "\ufe0f"): continue
         g = FONT.get(ch) or FONT.get(ch.upper()) or FONT.get("?") or FONT.get(" ")
         if not g: continue
-        chs.append((ch, g))
-    space_w = FONT.get(" ", (2, []))[0]
-    normal = sum(space_w if ch == " " else g[0] for ch, g in chs) + max(0, len(chs) - 1)
-    if normal <= 21: gap, sw = 1, space_w
-    else:
-        compact = sum(1 if ch == " " else g[0] for ch, g in chs)
-        gap, sw = (0, 1) if compact <= 21 else (1, space_w)
-    width = 0
-    for ch, g in chs:
-        if glyphs: width += gap
-        glyphs.append((g, width)); width += sw if ch == " " else g[0]
+        if glyphs: width += 1
+        glyphs.append((g, width)); width += g[0]
     return glyphs, width
 
 def _draw(text, shift=0):

@@ -80,10 +80,11 @@ int main(void)
     check(!display_line_build(&f, "21\xc2\xb0" "C", 0, &l) && l.width == 16 && l.n == 4
           && l.x[0] == 0 && l.x[1] == 5 && l.x[2] == 9 && l.x[3] == 12,
           "21°C: 4 + 1 + 3 + 1 + 2 + 1 + 4 = 16 columns, glyphs a blank column apart");
-    /* 21.6°C is 23 columns with the usual gap and 18 without: the compact layout fits and stays still */
-    check(!display_line_build(&f, "21.6\xc2\xb0" "C", 0, &l) && l.width == 18 && l.n == 6 && !display_line_scrolls(&l)
-          && l.x[0] == 0 && l.x[1] == 4 && l.x[2] == 7 && l.x[3] == 8 && l.x[4] == 12 && l.x[5] == 14,
-          "21.6°C: compact spacing (18 columns), no marquee");
+    /* 21.6°C keeps the normal glyph gaps: 4+1+3+1+1+1+4+1+2+1+4 = 23 columns, so it scrolls rather than
+     * squeezing glyphs together */
+    check(!display_line_build(&f, "21.6\xc2\xb0" "C", 0, &l) && l.width == 23 && l.n == 6 && display_line_scrolls(&l)
+          && l.x[0] == 0 && l.x[1] == 5 && l.x[2] == 9 && l.x[3] == 11 && l.x[4] == 16 && l.x[5] == 19,
+          "21.6°C: normal spacing (23 columns), scrolls");
     unsigned char cv[5][21];
     render(&f, "21\xc2\xb0" "C", 0, 0, cv);
     /* 21°C from column 2 (centred): the picture display_test.c has for the stock wide font */

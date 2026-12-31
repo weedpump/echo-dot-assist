@@ -8438,17 +8438,18 @@ including PR #322 a5664046).  See `devices/cheesecake/README.md`.
       and `overlay.release_pub()` is checked against it, with `keys/release.pub` when no fork config overrides it.
 - [x] **The fork's display features ported onto display.c (2026-12-31, Phase 3):** `displaytext.c` loads stock's
       glyph map (`LEDSegmentConfig.json` with the fork's fog and arrows; built-in digits as fallback), validates UTF-8,
-      uppercases generated text (displayd_upper's rules), lays lines out (centred when they fit 21 columns; compact
-      spacing without blank columns between glyphs is tried before scrolling, so `21.6°C` and `☀ 12°C` stay still; else a
-      left marquee at `display_scroll_speed` columns a second, default 6, setting 1..20 and HA number entity
-      `display_scroll_speed`). `display.c`'s layers in precedence: ringing timer / countdown <1 h, clock_show's
-      hold, volume (3 s), free text (manual or Assist, its timeout or by width), music title/pause mark (2 s), the
-      temperature face's kept text, the clock face; each expiry/clear returns to the one below; the thread wakes at a
-      layer's deadline or the marquee's next column, never later than the next second.  Music: one source at a time,
-      a source's start clears the other's title, empty/too long/non-UTF-8 clears it, pause on stop; a title shows one
-      pass (3 s when it fits) and the clock returns while the music plays, a new title shows it again, its time
-      frozen while a layer above hides it; Sendspin and A2DP call `display_music_playing`/`display_music_title`.
-      Volume: `display_volume`, main.c's volume sites as before.
+      uppercases generated text (displayd_upper's rules), lays lines out with stock's one-column gaps (centred when
+      they fit 21 columns, else a left marquee at `display_scroll_speed` columns a second, default 6, setting 1..20 and
+      HA number entity `display_scroll_speed`). `display.c`'s layers in precedence: ringing timer / countdown <1 h,
+      clock_show's hold, volume (3 s), free text (manual or Assist, its timeout or by width; Assist holds until clear),
+      music title/pause mark (2 s), the temperature face's kept text, the clock face; each expiry/clear returns to the
+      one below; the thread wakes at a layer's deadline or the marquee's next column, never later than the next second.
+      Assist replies are shown from TTS_START until `played()` ends their playback (or EV_RUN_END when no audio, or
+      cancel/error/new run clear them).  Music: one source at a time, a source's start clears the other's title,
+      empty/too long/non-UTF-8 clears it, pause on stop; a title shows one pass (3 s when it fits) and the clock
+      returns while the music plays, a new title shows it again, its time frozen while a layer above hides it;
+      Sendspin and A2DP call `display_music_playing`/`display_music_title`.  Volume: `display_volume`, main.c's
+      volume sites as before.
       Assist: `assistreply.c` unchanged extract, `display_assist_show/clear` on display.c (EV_RUN_START, EV_ERROR,
       cancel() clear only a reply's fact; manual text untouched).  HA/web: clock_* kept, `matrix_display_uppercase`,
       `matrix_display_assist_replies`, `matrix_display_text`, `display_text_timeout` and the action restored with the
@@ -8458,12 +8459,14 @@ including PR #322 a5664046).  See `devices/cheesecake/README.md`.
       aiosendspin); existing `displayd_test`, `assistreply_test`, `fake_web_displayd.py` kept (the retired DisplayD
       backend stays in the tree for them, never active on the Echo).
 - [x] **First run on an 8349 Echo (2026-12-31, 10.0.3.43):** the ported display and its layers ran on real hardware:
-      clock, brightness, volume, Assist replies and music titles work; the hardware test found that `21.6°C` scrolled
-      with gaps (23 > 21 columns, compact 18), scrolling was too fast and music titles looped for the whole track.
-      Fixed: compact spacing before scrolling, `display_scroll_speed` (1..20 columns/s, default 6; page and HA number
-      entity), music title one pass (3 s when it fits) then the clock, frozen while a higher layer hides it, a new
-      track shows it again.  Still to test on hardware: Bluetooth AVRCP metadata and the real `displayd` restart timing
-      (watchdog checks each second for the first 15 s).
+      clock, brightness, volume, Assist replies and music titles work; the hardware test found that `21.6°C` looped
+      for the text timeout, scrolling was too fast and music titles looped for the whole track. Fixed:
+      `display_scroll_speed` (1..20 columns/s, default 6; page and HA number entity), music title one pass (3 s when
+      it fits) then the clock, frozen while a higher layer hides it, a new track shows it again; Assist replies now
+      stay while their spoken reply plays (held until playback ends).  A compact-spacing attempt was removed after
+      hardware feedback that it squeezed `21.7°C` (no gap before the degree sign): text keeps stock's glyph gaps and
+      scrolls when 23 > 21 columns.  Still to test on hardware: Bluetooth AVRCP metadata and the real `displayd`
+      restart timing (watchdog checks each second for the first 15 s).
 
 **Merge conflicts (25 files), resolved semantically:**  `CHANGELOG.md` (both sides' entries, newest first, plus the
 entry of this change); `Makefile` (source and test lists as the union: `$(CLOCK_DISPLAY)`, `media_ca.c`, `bleadv.c`,

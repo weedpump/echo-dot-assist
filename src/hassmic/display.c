@@ -757,7 +757,7 @@ int display_show(const char *text, int hold_s, char *err, size_t cap)
 
 int display_assist_show(const char *text, int timeout_s)
 {
-    if (!text || !text[0] || timeout_s < 0 || timeout_s > 300 || !display_utf8_valid(text, NULL)) return -1;
+    if (!text || !text[0] || timeout_s < -1 || timeout_s > 300 || !display_utf8_valid(text, NULL)) return -1;
     struct display_line line;
     font_ensure();
     if (display_line_build(&font, text, 0, &line)) return -1;
@@ -765,7 +765,8 @@ int display_assist_show(const char *text, int timeout_s)
     pthread_mutex_lock(&lock);
     memset(&msg, 0, sizeof msg);
     msg.valid = 1; msg.kind = 2; msg.line = line; msg.start = nowm;
-    msg.until = nowm + (timeout_s ? timeout_s * 1000LL : line_auto_ms(line.width));
+    if (timeout_s < 0) msg.until = 0;                          /* held until clear (a spoken reply's playback ends) */
+    else msg.until = nowm + (timeout_s ? timeout_s * 1000LL : line_auto_ms(line.width));
     poke();
     pthread_mutex_unlock(&lock);
     return 0;
@@ -914,7 +915,7 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
         if (display_line_build(&font, num, 0, &line) == 0) display_line_draw(&line, 0, canvas);
         canvas_dots(dots);
         compose_wake = vol_until;
-    } else if (msg.valid && nowm < msg.until) {
+    } else if (msg.valid && (msg.until == 0 || nowm < msg.until)) {
         memset(canvas, 0, sizeof canvas);
         long long next = msg.until;
         int ms = scroll_ms();
@@ -923,7 +924,7 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
             display_line_draw(&msg.line, (int)k, canvas);
             kind = 1;
             long long step = msg.start + (k + 1) * ms;
-            if (step < next) next = step;
+            if (!next || step < next) next = step;
         } else display_line_draw(&msg.line, 0, canvas);
         canvas_dots(dots);
         compose_wake = next;

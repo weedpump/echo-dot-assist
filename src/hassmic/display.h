@@ -42,8 +42,9 @@ int  display_uppercase(int set);           /* "display_uppercase", on by default
 #define DISPLAY_SCROLL_DEFAULT 6
 int  display_scroll_speed(int set);        /* -1 reads */
 /* Assist replies (assistreply.c's facts: symbols, digits, °C/%): like display_text_show, its own kind so that a new
- * run, a cancel or an error takes only the reply's text away, never a manual matrix text.  display_assist_clear does
- * nothing when a manual text has replaced it since. */
+ * run, a cancel or an error takes only the reply's text away, never a manual matrix text.  TIMEOUT_S as for
+ * display_text_show, or -1: held until display_assist_clear (proto_esphome.c: from TTS_START until the reply's
+ * playback ends).  display_assist_clear does nothing when a manual text has replaced it since. */
 int  display_assist_show(const char *utf8, int timeout_s);
 void display_assist_clear(void);
 

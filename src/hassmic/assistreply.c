@@ -413,6 +413,6 @@ int assist_reply_render(const char *reply, const char *question, int timeout_sec
     if (!assist_reply_extract(reply, question, text, sizeof text)) return 0;
     /* the active display.c where the Echo has the clock display; the retired DisplayD backend on a PC test that
      * stands it in (displayd_test / assistreply_test) */
-    if (display_present()) return display_assist_show(text, timeout_seconds) == 0 ? 1 : -1;
+    if (display_present()) return display_assist_show(text, -1) == 0 ? 1 : -1;   /* held while the reply plays */
     return displayd_render(text, timeout_seconds) == 0 ? 1 : -1;
 }

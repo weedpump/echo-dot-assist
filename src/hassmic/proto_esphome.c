@@ -254,6 +254,7 @@ static int stt_run;                     /* lock held: the run asked for starts a
 static char tts_url[HTTP_URL_MAX];      /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
 static char display_text[256];          /* last text sent to DisplayD; Home Assistant's text entity state */
+static int assist_shown;                /* lock held: an Assist reply's fact is held until its playback ends */
 static char stt_said[1024];             /* lock held: what was asked this run (EV_STT_END's text), for the Assist
                                          * reply's reading (assistreply.c): a bare "45 Prozent" only means a battery
                                          * or a humidity when the question said so */
@@ -2328,7 +2329,7 @@ static void end_audio(void) { PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a)
 static void cancel(void)
 {
     left_until = 0;
-    display_assist_clear();                                    /* an interrupted reply's fact goes at once */
+    display_assist_clear(); assist_shown = 0;                  /* an interrupted reply's fact goes at once */
     send_va(VA_REQUEST, NULL);                                 /* start = false: abort */
     cancelled = 1;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
@@ -2362,6 +2363,7 @@ static void played(void)
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
     tts_expected = 0;
+    if (assist_shown) { display_assist_clear(); assist_shown = 0; }    /* the reply finished playing: the clock returns */
 }
 
 static void volume_changed(int percent) { (void)percent; send_mp_state(); }
@@ -2374,8 +2376,10 @@ static void wake_event(const char *event);
 static void wake_result(const char *event) { core_wake_clip_outcome(event); wake_event(event); }
 static void run_ended(void)                                 /* lock held: Home Assistant ended the current run */
 {
-    if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
-    else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
+    if (!tts_expected && core_state() != SPEAKING) {
+        if (assist_shown) { display_assist_clear(); assist_shown = 0; }   /* no audio to play: the run's end clears it */
+        core_pipeline_finish();
+    } else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
 }
 
 /* Lock held, every 200 ms (main.c).  No RUN_START followed a RUN_END taken for a left run's (runs_left): it was the
@@ -2419,7 +2423,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) { cancelled = 0; left_until = 0; }
-    if (type == EV_RUN_START) { error_ended = tts_streamed = 0; stt_said[0] = 0; display_assist_clear(); }   /* a new run asks its own question */
+    if (type == EV_RUN_START) { error_ended = tts_streamed = 0; stt_said[0] = 0; display_assist_clear(); assist_shown = 0; }   /* a new run asks its own question */
     else if (type == EV_RUN_END && run_seen && runs_left) {       /* the run left (or not: tick) */
         runs_left--; run_seen = 0; cancelled = 2; left_until = now_ms() + LEFT_WAIT_MS; return;
     }
@@ -2449,9 +2453,11 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     case EV_TTS_START:  log_private("reply: %s", text); screen_words(SCREEN_WORDS_REPLY, said); plugin_request_text(PLUGIN_TEXT_REPLY, said);
         /* The reply's facts on the matrix (display_assist_replies setting, assistreply.c): this run's own reply,
          * read against what was asked.  Nothing shows unless the reply plainly states a temperature, a high and
-         * low or a humidity or battery level; whatever shows goes back to the clock by itself when its time is up. */
+         * low or a humidity or battery level; what shows is held while the reply plays and cleared when its
+         * playback ends (played()), a cancel, an error or a new run.  No audio: run_ended clears it. */
+        assist_shown = 0;
         if (settings_on("display_assist_replies"))
-            assist_reply_render(said, stt_said, settings_get(settings_find("display_text_timeout")));
+            assist_shown = assist_reply_render(said, stt_said, settings_get(settings_find("display_text_timeout"))) == 1;
         break;
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */
@@ -2481,7 +2487,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         tts_expected = 0; wake_result("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
         stt_said[0] = 0;                                        /* the run failed: its question is not the next one's */
-        display_assist_clear();                                 /* a failed request's fact goes, as nothing was answered */
+        display_assist_clear(); assist_shown = 0;               /* a failed request's fact goes, as nothing was answered */
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
          * Another satellite took the wake word (HA checks before WAKE_WORD_END): no failure, this reply goes on */
