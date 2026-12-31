@@ -574,9 +574,9 @@ static struct display_font font;
 static int uppercase_state = 1;                    /* "display_uppercase" */
 static int scroll_cols = DISPLAY_SCROLL_DEFAULT;    /* "display_scroll_speed": columns a second */
 /* A laid-out line is built once when a text is set (its glyph pointers, positions, width) and drawn from the cache
- * at each marquee step; the redraw loop never lays text out again.  Both the message layer and the music layer keep
- * theirs; their times are on the monotonic clock (ms). */
-struct msg { int valid, auto_timeout; struct display_line line; long long start, until; };
+ * at each marquee step; the redraw loop never lays text out again.  Both the message layer (manual text or Assist)
+ * and the music layer keep theirs; their times are on the monotonic clock (ms). */
+struct msg { int valid, auto_timeout, kind; struct display_line line; long long start, until; };   /* kind: 1 manual, 2 Assist */
 static struct msg msg;
 /* Music (display_music_playing/title): the playing source's line, the pause mark after a stop */
 static int music_src, music_valid;                 /* the source showing, and whether it has a title */
@@ -609,7 +609,7 @@ static void font_load(void)
     if (!font.n && !display_font_builtin(&font))
         fprintf(stderr, "clock display: no LEDSegmentConfig.json: built-in digits only for free text\n");
 }
-/* Thread-safe (pthread_once): the display thread, web, ESPHome, Sendspin and Bluetooth may all reach the font
+/* Thread-safe (pthread_once): the display thread, web, ESPHome, Assist, Sendspin and Bluetooth may all reach the font
  * in the same first seconds; a caller waits for the load rather than reading a half-built map. */
 static void font_ensure(void)
 {
@@ -750,7 +750,7 @@ int display_text_show(const char *text, int timeout_s, int uppercase)
     pthread_mutex_lock(&lock);
     memset(&msg, 0, sizeof msg);
     if (show[0]) {
-        msg.valid = 1; msg.auto_timeout = timeout_s == 0; msg.line = line; msg.start = nowm;
+        msg.valid = 1; msg.auto_timeout = timeout_s == 0; msg.kind = 1; msg.line = line; msg.start = nowm;
         msg.until = nowm + (timeout_s ? timeout_s * 1000LL : line_auto_ms(line.width));
     }
     poke();
@@ -777,6 +777,30 @@ int display_show(const char *text, int hold_s, char *err, size_t cap)
     pthread_mutex_unlock(&lock);
     LOGT_PRIVATE(LOG_LIGHTS, "clock display: shown \"%s\", hold %d s", text, hold_s);
     return 0;
+}
+
+int display_assist_show(const char *text, int timeout_s)
+{
+    if (!text || !text[0] || timeout_s < -1 || timeout_s > 300 || !display_utf8_valid(text, NULL)) return -1;
+    struct display_line line;
+    font_ensure();
+    if (display_line_build(&font, text, 0, &line)) return -1;
+    long long nowm = mono_ms();
+    pthread_mutex_lock(&lock);
+    memset(&msg, 0, sizeof msg);
+    msg.valid = 1; msg.kind = 2; msg.line = line; msg.start = nowm;
+    if (timeout_s < 0) msg.until = 0;                          /* held until clear (a spoken reply's playback ends) */
+    else msg.until = nowm + (timeout_s ? timeout_s * 1000LL : line_auto_ms(line.width));
+    poke();
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+
+void display_assist_clear(void)
+{
+    pthread_mutex_lock(&lock);
+    if (msg.valid && msg.kind == 2) { memset(&msg, 0, sizeof msg); poke(); }
+    pthread_mutex_unlock(&lock);
 }
 
 void display_music_playing(int source, int on)
@@ -881,7 +905,7 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
     int kind = 0;
     long long nowm = mono_ms();
     compose_wake = 0;
-    /* A title shows for one pass; while a layer above it (timer, hold or manual text) hides it, its time
+    /* A title shows for one pass; while a layer above it (timer, hold, manual text or Assist reply) hides it, its time
      * stands still so it finishes its pass visibly when the layer below returns.  A new title or a stop starts it anew. */
     int above_music = (timers_state && (tr->ringing || (tr->running && tr->left < TIMER_SHOWN_MS)))
                       || (held_n && nowm < hold_until)

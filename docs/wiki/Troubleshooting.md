@@ -55,6 +55,7 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 |---|---|
 | The matrix stays dark | [Matrix display](Matrix-display.md#the-matrix-stays-dark) |
 | Text I send does not appear | [Matrix display](Matrix-display.md#a-text-does-not-appear) |
+| An Assist reply shows nothing | [Matrix display](Matrix-display.md#an-assist-reply-shows-nothing) |
 | Lowercase is hard to read | [Matrix display](Matrix-display.md#lowercase-is-hard-to-read) |
 | No music title on the matrix | [Matrix display](Matrix-display.md#music-title-is-missing) |
 

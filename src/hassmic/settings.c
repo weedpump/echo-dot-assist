@@ -123,6 +123,10 @@ static int backlight_auto, backlight_level = 47, backlight_adjust;
 static int display_text_timeout = 10;
 /* on by default: the matrix font reads capitals far better than lower case (display.c, displaytext.c). */
 static int display_upper_on = 1;
+/* on by default: what Home Assistant's pipeline answers (a weather report, a battery level) shows on the matrix as
+ * its facts — ☀ 12°C, ↑12°C ↓3°C, 45% — read conservatively (assistreply.c, docs/wiki/Matrix-display.md).
+ * Plain int: only proto_esphome.c's on_event reads it, with core_lock held. */
+static int display_assist_replies = 1;
 /* The Echo Show 8 2nd gen's "Adaptive Color" (stock's Display settings, issue #162): the screen's white follows the
  * room's light, yellow at night.  Applied by root's main.sh backlight through the binder service ambientdisplayinfo.
  * Off by default: dashboard colours stay constant.  The requested value is saved separately from root's readback,
@@ -251,7 +255,7 @@ static const char *const clock_face_values[] = { "clock", "temperature" };
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, DISPLAY_TEXT_TIMEOUT, DISPLAY_UPPERCASE, DISPLAY_SCROLL_SPEED, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, DISPLAY_TEXT_TIMEOUT, DISPLAY_UPPERCASE, DISPLAY_SCROLL_SPEED, DISPLAY_ASSIST_REPLIES, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -361,6 +365,7 @@ static const struct setting table[NSET] = {
     [DISPLAY_TEXT_TIMEOUT] = { "display_text_timeout", "Display text timeout", "Lights", "s", S_INT, 0, 300, 1, 0 },
     [DISPLAY_UPPERCASE] = { "display_uppercase", "Uppercase music titles", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     [DISPLAY_SCROLL_SPEED] = { "display_scroll_speed", "Scroll speed", "Lights", "cols/s", S_INT, DISPLAY_SCROLL_MIN, DISPLAY_SCROLL_MAX, 1, 0 },
+    [DISPLAY_ASSIST_REPLIES] = { "display_assist_replies", "Show Assist replies", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     [ARB]         = { "arbitration", "Wake word arbitration with other Echos", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [ARB_RING]    = { "arbitration_ring", "Show the ring while choosing an Echo", "Features", NULL, S_BOOL, 0, 1, 1, 0 },
     /* arb.c keeps them in memory, state/config on disk: lockdown.sh admits Kiosk Satellite's port by it */
@@ -537,7 +542,7 @@ static int present(enum id i)
     case RADIO: case THREAD_ROLE: case ZIGBEE_ROLE: case THREAD_NAT64: case THREAD_PD: case THREAD_CSL: case RADIO_PROGRAM: return radio_present();
     case WIFI_ROAM: { const char *e = getenv("HASSMIC_WIFI_ROAMING"); return e ? *e == '1' : WIFI_ROAMING; }     /* tests */
     case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
-    case DISPLAY_TEXT_TIMEOUT: case DISPLAY_UPPERCASE: case DISPLAY_SCROLL_SPEED: return display_present();
+    case DISPLAY_TEXT_TIMEOUT: case DISPLAY_UPPERCASE: case DISPLAY_SCROLL_SPEED: case DISPLAY_ASSIST_REPLIES: return display_present();
     case SCR_COLOUR: return colour_actual() >= 0;
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
@@ -749,6 +754,7 @@ int settings_get(const struct setting *s)
     case DISPLAY_TEXT_TIMEOUT: return display_text_timeout;
     case DISPLAY_UPPERCASE: return display_upper_on;
     case DISPLAY_SCROLL_SPEED: return display_scroll_speed(-1);
+    case DISPLAY_ASSIST_REPLIES: return display_assist_replies;
     case SCR_COLOUR: { int v = colour_actual(); return v >= 0 ? v : adaptive_colour; }
     case SCREEN_TEXT: return screen_words_on(-1);
     case SCREEN_HOLD: return screen_words_hold(-1);
@@ -877,6 +883,7 @@ static void put(enum id i, int v)
     case DISPLAY_TEXT_TIMEOUT: display_text_timeout = v; break;
     case DISPLAY_UPPERCASE: display_upper_on = v; display_uppercase(v); break;
     case DISPLAY_SCROLL_SPEED: display_scroll_speed(v); break;
+    case DISPLAY_ASSIST_REPLIES: display_assist_replies = v; if (!v) display_assist_clear(); break;
     case SCR_COLOUR: adaptive_colour = v; break;                /* main.sh as well */
     case SCREEN_TEXT: screen_words_on(v); break;
     case SCREEN_HOLD: screen_words_hold(v); break;
@@ -979,7 +986,7 @@ static int settings_write(void)
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
-        } else if (i >= DISPLAY_TEXT_TIMEOUT && i <= DISPLAY_SCROLL_SPEED && board.display_chips && !display_present()) {
+        } else if (i >= DISPLAY_TEXT_TIMEOUT && i <= DISPLAY_ASSIST_REPLIES && board.display_chips && !display_present()) {
             /* The clock display is the model's but not hassmic's in this run (root could not give its files): what the
              * file says stays, or one start like that and any setting saved in it would change the display's settings */
             char own[64];

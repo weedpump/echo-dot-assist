@@ -90,6 +90,7 @@
 #include "ring.h"
 #include "ringlive.h"
 #include "screen.h"
+#include "assistreply.h"
 #include "board.h"
 #include "core.h"
 #include "esphome_api.h"
@@ -189,7 +190,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
        KEY_DISPLAY_TEXT_TIMEOUT, KEY_DISPLAY_RENDER_TEXT,
-       KEY_DISPLAY_UPPERCASE, KEY_BT_LEAVE,
+       KEY_DISPLAY_UPPERCASE, KEY_DISPLAY_ASSIST_REPLIES, KEY_BT_LEAVE,
        /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
        KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
        KEY_CLOCK_SHOW, KEY_DISPLAY_SCROLL_SPEED };
@@ -245,6 +246,10 @@ static int stt_run;                     /* lock held: the run asked for starts a
 static char tts_url[HTTP_URL_MAX];      /* lock held: reply URL of the running pipeline (known from RUN_START with streaming TTS) */
 static int announcing, media_playing;   /* lock held */
 static char display_text[256];          /* last manual matrix text; Home Assistant's text entity state */
+static int assist_shown;                /* lock held: an Assist reply's fact is held until its playback ends */
+static char stt_said[1024];             /* lock held: what was asked this run (EV_STT_END's text), for the Assist
+                                         * reply's reading (assistreply.c): a bare "45 Prozent" only means a battery
+                                         * or a humidity when the question said so */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
 static void home_state(const char *attr, const char *v);
@@ -734,6 +739,7 @@ static void send_setting(int key)       /* lock held */
     case KEY_DISPLAY_TEXT_TIMEOUT: pb_float(&b, 2, settings_get(settings_find("display_text_timeout"))); send_state(NUMBER_STATE, &b); break;
     case KEY_DISPLAY_RENDER_TEXT: { PB(t, 320); pb_fixed32(&t, 1, key); pb_str(&t, 2, display_text); send_state(TEXT_STATE, &t); } break;
     case KEY_DISPLAY_UPPERCASE: pb_uint(&b, 2, settings_get(settings_find("display_uppercase"))); send_state(SWITCH_STATE, &b); break;
+    case KEY_DISPLAY_ASSIST_REPLIES: pb_uint(&b, 2, settings_get(settings_find("display_assist_replies"))); send_state(SWITCH_STATE, &b); break;
     case KEY_DISPLAY_SCROLL_SPEED: pb_float(&b, 2, settings_get(settings_find("display_scroll_speed"))); send_state(NUMBER_STATE, &b); break;
     case KEY_BT_OUT_SEARCH: if (ble_present()) { pb_uint(&b, 2, a2dp_out_searching()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT: if (ble_present()) { pb_uint(&b, 2, a2dp_out_enabled()); send_state(SWITCH_STATE, &b); } break;
@@ -842,7 +848,7 @@ static void send_light_states(void)     /* lock held */
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
     send_setting(KEY_LIVE_DESIGN);
     send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST);
-    send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_UPPERCASE); send_setting(KEY_DISPLAY_SCROLL_SPEED);
+    send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_UPPERCASE); send_setting(KEY_DISPLAY_ASSIST_REPLIES); send_setting(KEY_DISPLAY_SCROLL_SPEED);
 }
 
 static void send_light_entities(void)
@@ -957,6 +963,8 @@ static void send_light_entities(void)
     if (listed(KEY_DISPLAY_UPPERCASE)) {
         { PB(b, 160); pb_str(&b, 1, "matrix_display_uppercase"); pb_fixed32(&b, 2, KEY_DISPLAY_UPPERCASE); pb_str(&b, 3, "Uppercase music titles");
           pb_str(&b, 5, "mdi:format-letter-case"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "matrix_display_assist_replies"); pb_fixed32(&b, 2, KEY_DISPLAY_ASSIST_REPLIES); pb_str(&b, 3, "Show Assist replies");
+          pb_str(&b, 5, "mdi:comment-quote-outline"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
         { PB(b, 160); pb_str(&b, 1, "display_text_timeout"); pb_fixed32(&b, 2, KEY_DISPLAY_TEXT_TIMEOUT); pb_str(&b, 3, "Display text timeout");
           pb_str(&b, 5, "mdi:timer-outline"); pb_float(&b, 6, 0); pb_float(&b, 7, 300); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
           pb_str(&b, 11, "s"); pb_uint(&b, 12, 1); send_msg(LIST_NUMBER, &b); }
@@ -1015,7 +1023,7 @@ static int listed(int key)
     case KEY_CLOCK_MODE: case KEY_CLOCK_TIMERS: case KEY_CLOCK_12H: case KEY_CLOCK_SHOW: return display_present();
     case KEY_CLOCK_AUTO: return display_present();
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
-    case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_UPPERCASE:
+    case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_UPPERCASE: case KEY_DISPLAY_ASSIST_REPLIES:
         return settings_find("display_uppercase") != NULL;          /* display.c's free text */
     case KEY_DISPLAY_SCROLL_SPEED: return settings_find("display_scroll_speed") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
@@ -1441,8 +1449,9 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         snprintf(v, sizeof v, "%d", n < lo ? lo : n > 100 ? 100 : n);
         settings_set(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust", v, e, sizeof e); return;
     }
-    else if (type == SWITCH_COMMAND && key == KEY_DISPLAY_UPPERCASE && listed(key)) {
-        char e[100]; settings_set("display_uppercase", on ? "on" : "off", e, sizeof e); return;
+    else if (type == SWITCH_COMMAND && (key == KEY_DISPLAY_UPPERCASE || key == KEY_DISPLAY_ASSIST_REPLIES) && listed(key)) {
+        const char *name = key == KEY_DISPLAY_UPPERCASE ? "display_uppercase" : "display_assist_replies";
+        char e[100]; settings_set(name, on ? "on" : "off", e, sizeof e); return;
     }
     else if (type == NUMBER_COMMAND && key == KEY_DISPLAY_TEXT_TIMEOUT && listed(key)) {
         char v[8], e[100]; int n = (int)lroundf(num);
@@ -2227,6 +2236,7 @@ static void end_audio(void) { PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a)
 static void cancel(void)
 {
     left_until = 0;
+    display_assist_clear(); assist_shown = 0;                  /* an interrupted reply's fact goes at once */
     send_va(VA_REQUEST, NULL);                                 /* start = false: abort */
     cancelled = 1;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
@@ -2260,6 +2270,7 @@ static void played(void)
     if (media_playing) { media_playing = 0; send_mp_state(); }
     atomic_store(&media_busy, 0);
     tts_expected = 0;
+    if (assist_shown) { display_assist_clear(); assist_shown = 0; }    /* the reply finished playing: the clock returns */
 }
 
 static void volume_changed(int percent) { (void)percent; send_mp_state(); }
@@ -2273,6 +2284,7 @@ static void wake_result(const char *event) { core_wake_clip_outcome(event); wake
 static void run_ended(void)                                 /* lock held: Home Assistant ended the current run */
 {
     if (!tts_expected && core_state() != SPEAKING) {
+        if (assist_shown) { display_assist_clear(); assist_shown = 0; }   /* no audio to play: the run's end clears it */
         core_pipeline_finish();
     } else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
 }
@@ -2318,7 +2330,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) { cancelled = 0; left_until = 0; }
-    if (type == EV_RUN_START) { error_ended = tts_streamed = 0; }
+    if (type == EV_RUN_START) { error_ended = tts_streamed = 0; stt_said[0] = 0; display_assist_clear(); assist_shown = 0; }   /* a new run asks its own question */
     else if (type == EV_RUN_END && run_seen && runs_left) {       /* the run left (or not: tick) */
         runs_left--; run_seen = 0; cancelled = 2; left_until = now_ms() + LEFT_WAIT_MS; return;
     }
@@ -2338,13 +2350,22 @@ static void on_event(const unsigned char *p, const unsigned char *end)
     case EV_STT_START:  core_set_state(LISTENING); break;
     case EV_VAD_END:    core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
     case EV_STT_END:    log_private("transcript: %s", text);
+        snprintf(stt_said, sizeof stt_said, "%s", said);       /* the question, for the reply's reading at TTS_START */
         /* "stop" to a ring or music: the run is cancelled, and the word is not put on the screen (what showed goes) */
         if (core_transcript(text)) { screen_words(SCREEN_WORDS_RUN, NULL); break; }
         screen_words(SCREEN_WORDS_HEARD, said);
         plugin_request_text(PLUGIN_TEXT_HEARD, said);      /* request.text (3.6): what passed core_transcript, as the screen has it */
         core_mic_off(); if (core_state() == LISTENING) core_set_state(THINKING); break;
     case EV_INTENT_END: if (cont) core_restart_after(); break;
-    case EV_TTS_START:  log_private("reply: %s", text); screen_words(SCREEN_WORDS_REPLY, said); plugin_request_text(PLUGIN_TEXT_REPLY, said); break;
+    case EV_TTS_START:  log_private("reply: %s", text); screen_words(SCREEN_WORDS_REPLY, said); plugin_request_text(PLUGIN_TEXT_REPLY, said);
+        /* The reply's facts on the matrix (display_assist_replies setting, assistreply.c): this run's own reply,
+         * read against what was asked.  Nothing shows unless the reply plainly states a temperature, a high and
+         * low or a humidity or battery level; what shows is held while the reply plays and cleared when its
+         * playback ends (played()), a cancel, an error or a new run.  No audio: run_ended clears it. */
+        display_assist_clear(); assist_shown = 0;                 /* a repeated TTS_START replaces the old fact even when the new reply states none */
+        if (settings_on("display_assist_replies"))
+            assist_shown = assist_reply_render(said, stt_said) == 1;
+        break;
     case EV_INTENT_PROGRESS: if (!stream_now) break;    /* streaming TTS: the URL from RUN_START can be fetched already */
         /* fall through */
     case EV_TTS_END:
@@ -2361,6 +2382,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         }
         break;
     case EV_RUN_END:
+        stt_said[0] = 0;                                        /* the run is over: its question is not the next one's */
         if (error_ended) { error_ended = 0; break; }
         run_ended();
         break;
@@ -2371,6 +2393,8 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         LOGT(LOG_REQUESTS, "pipeline: Home Assistant did not take the wake word\n");
         tts_expected = 0; wake_result("rejected"); core_pipeline_finish(); error_ended = 1; break;
     case EV_ERROR:
+        stt_said[0] = 0;                                        /* the run failed: its question is not the next one's */
+        display_assist_clear(); assist_shown = 0;               /* a failed request's fact goes, as nothing was answered */
         /* the run that only listened for the wake word during the reply failed: the next one is asked for now, and what
          * Home Assistant still sends for this one (its RUN_END) is dropped (cancelled: until that one's RUN_START).
          * Another satellite took the wake word (HA checks before WAKE_WORD_END): no failure, this reply goes on */
