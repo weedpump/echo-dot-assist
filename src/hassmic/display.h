@@ -30,7 +30,7 @@ int  display_show(const char *text, int hold_s, char *err, size_t cap);
 int  display_12h(int set);             /* "clock_12h": the twelve-hour clock; -1 reads */
 
 /* Free text the daemon draws itself (displaytext.c, its glyph map from LEDSegmentConfig.json): the matrix text (web,
- * Home Assistant).  UTF-8, at most 255 bytes; TIMEOUT_S seconds it stays (0: as long as its
+ * Home Assistant) and the Assist replies.  UTF-8, at most 255 bytes; TIMEOUT_S seconds it stays (0: as long as its
  * width needs, displaytext.h's display_line_auto_ms); UPPERCASE: auto-generated text in capitals when "display_uppercase"
  * is on (manual text passes 0).  Timers and clock_show's hold come first, then this, then the face.  0 ok, -1 refused. */
 int  display_text_show(const char *utf8, int timeout_s, int uppercase);
@@ -41,6 +41,13 @@ int  display_uppercase(int set);           /* "display_uppercase", on by default
 #define DISPLAY_SCROLL_MAX 20
 #define DISPLAY_SCROLL_DEFAULT 6
 int  display_scroll_speed(int set);        /* -1 reads */
+/* Assist replies (assistreply.c's facts: symbols, digits, °C/%): like display_text_show, its own kind so that a new
+ * run, a cancel or an error takes only the reply's text away, never a manual matrix text.  TIMEOUT_S as for
+ * display_text_show, or -1: held until display_assist_clear (proto_esphome.c: from TTS_START until the reply's
+ * playback ends).  display_assist_clear does nothing when a manual text has replaced it since. */
+int  display_assist_show(const char *utf8, int timeout_s);
+void display_assist_clear(void);
+
 /* Music on the clock: one source shows at a time (a source's start clears the other's title, so no stale title
  * survives a switch).  TITLE: "Artist - Title", uppercased when "display_uppercase" is on; a title that fits is shown
  * still and a longer one scrolls one full pass, then the face returns (3 s when it fits; a new title, a new track,

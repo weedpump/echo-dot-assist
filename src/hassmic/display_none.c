@@ -34,3 +34,5 @@ int  display_music_title(int source, const char *artist, const char *title)
     (void)source; (void)artist; (void)title;
     return -1;
 }
+int  display_assist_show(const char *utf8, int timeout_s) { (void)utf8; (void)timeout_s; return -1; }
+void display_assist_clear(void) {}
