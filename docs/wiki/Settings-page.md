@@ -117,7 +117,7 @@ Echo has its settings: the Screen page only on an Echo Show, Thread & Zigbee onl
 | **Voice** | The microphone, mute, the wake sound, how requests start and end, calls, the action button, timers, sounds | [Talking to your Echo](Talking-to-your-Echo.md), [Timers](Timers.md), [Sounds](Sounds.md), [Buttons](Buttons.md), [Drop In](Drop-In.md) |
 | **Wake word** | Which engine listens for the wake word, the language you speak, learning your voice, clips of false wakes | [Wake words](Wake-words.md) |
 | **Sound** | Volume, the equalizer, the speaker | [Music and volume](Music-and-volume.md) (also for **Speaker gain**) |
-| **Lights** | The light ring's brightness and position, its animations, the ring live from Home Assistant | [Light ring](Light-ring.md) |
+| **Lights** | The light ring's brightness and position, its animations, the ring live from Home Assistant; on the Echo Dot 5 with clock, the matrix display and its text | [Light ring](Light-ring.md), [Matrix display](Matrix-display.md) |
 | **Screen** (Echo Show) | What the screen shows, the light band, words and timers on the screen | [Echo Show](Echo-Show.md) |
 | **Music & Bluetooth** | Music Assistant, phones over Bluetooth, a Bluetooth speaker | [Music and volume](Music-and-volume.md), [Bluetooth speaker](Bluetooth-speaker.md) |
 | **Features** | Optional extras, each adding entities to Home Assistant while it is on | [Sensors](Sensors.md), [In Home Assistant](In-Home-Assistant.md) |

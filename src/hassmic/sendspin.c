@@ -11,8 +11,9 @@
  *               preference (HASSMIC_SENDSPIN_CODECS changes it); the server resamples to it
  *   roles       controller@v1: the action button pauses / resumes the group; the screen's music view (screen.h) sends
  *               play/pause/next/previous/volume, what the server's supported_commands allow
- *   roles       metadata@v1 and artwork@v1, where the model has a screen: title, artist, album, progress, and the album
- *               art as a 400 px JPEG (the server scales it), for the screen.  1.0: the channel in client/state, an image
+ *   roles       metadata@v1 where the model has a screen or matrix display, and artwork@v1 where it has a screen: title,
+ *               artist, album and progress for the screen, or the artist/title marquee on the matrix.  Album art is a
+ *               400 px JPEG (the server scales it).  1.0: the channel in client/state, an image
  *               in parts after its announce, shown at its time (on_artwork); 9.1.1: the channel in client/hello, an image
  *               one message, beyond one Noise message in the library's fragments (types 2/3), put back together here
  *   trust       unpaired access under the published Sentinel PSK (the operator approves the device in Music Assistant),
@@ -48,6 +49,7 @@
 #include "board.h"
 #include "btout.h"
 #include "core.h"
+#include "display.h"
 #include "duck.h"
 #include "hash.h"
 #include "settings.h"
@@ -939,6 +941,18 @@ static void *time_thread(void *arg)
  * another_server would block mDNS redials of the very address the new one came from (server.py _block_mdns_redial). */
 #define PROBE_US 1500000LL
 
+/* The matrix display's Sendspin music source: source arbitration is display.c's (another active source is never
+ * cleared by a Sendspin stop; a Sendspin start replaces the other source as core_music does). */
+static void display_sendspin_playing(int on)
+{
+    if (display_present()) display_music_playing(DISPLAY_MUSIC_SENDSPIN, on);
+}
+static void display_sendspin_title(const char *artist, const char *title)
+{
+    if (display_present()) display_music_title(DISPLAY_MUSIC_SENDSPIN, artist, title);
+}
+static void display_sendspin_clear_title(void) { display_sendspin_title("", ""); }
+
 /* adm_lock held, let go while waiting.  1: cur answered, 0: it did not (or ended), -1: it is no longer the admitted one */
 static int answers(struct session *cur)
 {
@@ -970,6 +984,7 @@ static int arbitrate(struct session *s)
     if (!cur || cur == s || again) win = 1;
     else if (s->rank == 0 && cur->rank == 0) win = !strcmp(s->server_id, last_playback_server) && strcmp(cur->server_id, last_playback_server);
     else win = s->rank >= cur->rank;
+    int replaced = win && cur && cur != s;
     if (win) {
         if (cur && cur != s && again) {
             fprintf(stderr, "sendspin: the server connected again, its old session did not answer and is closed\n");
@@ -979,6 +994,7 @@ static int arbitrate(struct session *s)
         admitted = s; s->admitted = 1;
     }
     pthread_mutex_unlock(&adm_lock);
+    if (replaced) display_sendspin_playing(0);          /* the old server's title is gone; the new one tells its own */
     if (gone) screen_music_gone();                      /* the old server's track: the new one tells its own */
     if (!win) { fprintf(stderr, "sendspin: second server turned away, the current one is busier\n"); goodbye(s, "concurrent_attempt"); }
     return win;
@@ -1040,11 +1056,14 @@ static void meta_apply(struct session *s, const char *j, long long t_recv)     /
         if (js_field(j, "metadata", none, sizeof none) && (s->m_title[0] || s->m_artist[0] || s->m_album[0] || s->m_known)) {
             s->m_title[0] = s->m_artist[0] = s->m_album[0] = 0; s->m_known = 0;
             screen_music_meta("", "", ""); music_progress(s, 0);
+            display_sendspin_clear_title();
         }
         return;
     }
     /* 9.1.1 sends what changed (diff_update: left out = unchanged); 1.0 the whole state each time (snapshot_update,
      * None left out): there a field not in it is empty, and only timestamp is everything cleared */
+    char old_title[sizeof s->m_title], old_artist[sizeof s->m_artist];
+    snprintf(old_title, sizeof old_title, "%s", s->m_title); snprintf(old_artist, sizeof old_artist, "%s", s->m_artist);
     char *f[3] = { s->m_title, s->m_artist, s->m_album }; static const char *k[3] = { "title", "artist", "album" };
     int changed = 0;
     for (int i = 0; i < 3; i++) {
@@ -1063,6 +1082,10 @@ static void meta_apply(struct session *s, const char *j, long long t_recv)     /
     } else if (js_field(sec, "progress", prog, sizeof prog) || s->spec) s->m_known = 0;   /* null (1.0: left out): no position any more */
     else if (!changed) return;
     music_progress(s, s->group_playing ? 1 : s->m_known ? 2 : 0);
+    if (display_present() && s->admitted && s->group_playing && (strcmp(old_title, s->m_title) || strcmp(old_artist, s->m_artist))) {
+        if (s->m_title[0]) display_sendspin_title(s->m_artist, s->m_title);
+        else display_sendspin_clear_title();                          /* metadata cleared: never a stale title */
+    }
 }
 
 /* 1.0: metadata whose timestamp is ahead is the next track's (sent up to 20 s early): held until then and applied by
@@ -1098,6 +1121,7 @@ static void meta_gone(struct session *s)
     free(s->meta_due); s->meta_due = NULL;
     s->m_title[0] = s->m_artist[0] = s->m_album[0] = 0; s->m_known = 0;
     screen_music_meta("", "", ""); music_progress(s, 0);
+    display_sendspin_clear_title();
     pthread_mutex_unlock(&s->meta_lock);
 }
 
@@ -1142,13 +1166,14 @@ static void on_json(struct session *s, char *j, long long t_recv)
         /* 1.0: the player's commands go to client/state, the pairing methods are an object keyed by method.  The
          * 9.1.1 shapes are what that library requires, and what marks a client as its dialect for 10.x.  Forced: 9.1.1
          * asks for it again after a re-handshake, before its server/activate (1.0 does not ask).  A model with a screen
-         * also takes the track's metadata and its cover (screen.h). */
+         * takes metadata and cover art; Cheesecake takes metadata for its matrix display. */
         int scr = screen_present();
         send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":\"%s\",\"device_info\":{\"product_name\":\"%s\","
-                     "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s],"
+                     "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s%s],"
                      "\"player@v1_support\":{\"supported_formats\":[%s],\"buffer_capacity\":%u%s},%s"
                      "\"supported_pair_methods\":%s,\"unpaired_access\":{\"enabled\":%s}}}",
-                  core_name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
+                  core_name, board.product, (scr || display_present()) ? ",\"metadata@v1\"" : "", scr ? ",\"artwork@v1\"" : "",
+                  formats_json(), BUFFER_CAPACITY,
                   s->spec ? "" : ",\"supported_commands\":[\"volume\",\"mute\"]",
                   scr && !s->spec ? "\"artwork@v1_support\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"media_width\":400,\"media_height\":400}]}," : "",
                   s->spec ? "{\"pairing_psk\":{\"locations\":[\"device\"]}}" : "[{\"method\":\"pairing_psk\",\"locations\":[\"device\"]}]",
@@ -1178,18 +1203,22 @@ static void on_json(struct session *s, char *j, long long t_recv)
         if (js_section(j, "active_roles", sec, sizeof sec)) {                                   /* sticky when omitted */
             int on = strstr(sec, "player@v1") != NULL;
             if (on && !s->player_active) { s->activated_at = raw_us(); s->state_sent = 0; atomic_store(&server_known, 1); }
-            if (!on && s->player_active) { stream_set(0); q_flush(); }
+            if (!on && s->player_active) { stream_set(0); q_flush(); display_sendspin_playing(0); }
             if (!on && !pairing && first)
                 fprintf(stderr, "sendspin: connected, no role yet: %s\n", atomic_load(&unpaired_ok) ? "approve the device in Music Assistant"
                         : "pair it with the token (or allow Music Assistant without pairing on the settings page)");
             s->player_active = on;
             int ctl = strstr(sec, "controller@v1") != NULL, meta = strstr(sec, "metadata@v1") != NULL, art = strstr(sec, "artwork@v1") != NULL;
-            if (!ctl) { s->ctl_commands[0] = 0; s->group_playing = 0; }      /* its server/state goes with it */
-            if (screen_present()) {                                          /* and what the screen showed of it */
+            if (!ctl) {
+                s->ctl_commands[0] = 0;                                      /* its server/state goes with it */
+                pthread_mutex_lock(&s->meta_lock); s->group_playing = 0; pthread_mutex_unlock(&s->meta_lock);
+            }
+            int scr = screen_present();
+            if (scr) {                                                       /* and what the screen showed of it */
                 if (s->controller_active && !ctl) screen_music_controller(0, 0, "", NULL, -1);
-                if (s->meta_role && !meta) meta_gone(s);
                 if (s->art_role && !art) art_gone(s);
             }
+            if ((scr || display_present()) && s->meta_role && !meta) meta_gone(s);
             s->controller_active = ctl; s->meta_role = meta; s->art_role = art;
         }
         /* and again after each re-handshake: 1.0 keeps the role through pairing, the new key is what changed */
@@ -1254,7 +1283,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
                 screen_music_controller((int)vol, (int)mu, list, rep[0] ? rep : NULL, sh < 0 ? -1 : sh != 0);
             }
         }
-        if (screen_present() && s->admitted) on_metadata(s, j, t_recv);
+        if ((screen_present() || display_present()) && s->admitted) on_metadata(s, j, t_recv);
     } else if (!strcmp(type, "stream/start")) {
         if (!s->player_active || !js_section(j, "player", sec, sizeof sec)) return;
         static char hdr64[1024]; static uint8_t hdr[768]; long hl = 0;
@@ -1266,18 +1295,45 @@ static void on_json(struct session *s, char *j, long long t_recv)
         LOGT(LOG_MUSIC, "sendspin: stream start (%s)\n", str);
         if (!atomic_load(&stream_on)) q_flush();
         stream_set(1);
+        display_sendspin_playing(1);
+        { char title[sizeof s->m_title], artist[sizeof s->m_artist];
+          pthread_mutex_lock(&s->meta_lock);
+          snprintf(title, sizeof title, "%s", s->m_title); snprintf(artist, sizeof artist, "%s", s->m_artist);
+          pthread_mutex_unlock(&s->meta_lock);
+          if (title[0]) display_sendspin_title(artist, title); else display_sendspin_clear_title(); }
         send_json(s, "{\"type\":\"client/time\",\"payload\":{\"client_transmitted\":%lld}}", raw_us());
     } else if (!strcmp(type, "stream/clear")) {
         if (!js_section(j, "roles", sec, sizeof sec) || strstr(sec, "player")) q_flush();
     } else if (!strcmp(type, "stream/end")) {
         int all = !js_section(j, "roles", sec, sizeof sec);
-        if (all || strstr(sec, "player")) { stream_set(0); q_flush(); LOGT(LOG_MUSIC, "sendspin: stream end\n"); }
+        if (all || strstr(sec, "player")) { stream_set(0); q_flush(); display_sendspin_playing(0); LOGT(LOG_MUSIC, "sendspin: stream end\n"); }
         if (s->spec && s->admitted && screen_present() && (all || strstr(sec, "artwork"))) art_gone(s);   /* 1.0: its images with it (9.1.1 ends every track) */
     } else if (!strcmp(type, "group/update")) {
         if (js_str(j, "playback_state", str, sizeof str)) {
-            s->group_playing = !strcmp(str, "playing"); LOGT(LOG_MUSIC, "sendspin: group %s\n", str);
-            if (screen_present() && s->admitted) {
-                pthread_mutex_lock(&s->meta_lock); music_progress(s, !strcmp(str, "playing") ? 1 : !strcmp(str, "paused") ? 2 : 0); pthread_mutex_unlock(&s->meta_lock);
+            int have_title = 0;
+            char title[sizeof s->m_title], artist[sizeof s->m_artist];
+            LOGT(LOG_MUSIC, "sendspin: group %s\n", str);
+            int disp = display_present() && s->admitted;
+            pthread_mutex_lock(&s->meta_lock);
+            int playing = !strcmp(str, "playing");
+            int was_playing = s->group_playing, started = playing && !was_playing;
+            s->group_playing = playing;
+            if ((screen_present() || disp) && s->admitted) music_progress(s, playing ? 1 : !strcmp(str, "paused") ? 2 : 0);
+            if (disp && playing) {
+                snprintf(title, sizeof title, "%s", s->m_title); snprintf(artist, sizeof artist, "%s", s->m_artist);
+                have_title = s->m_title[0] != 0;
+            }
+            pthread_mutex_unlock(&s->meta_lock);
+            if (disp) {
+                if (playing) {
+                    display_sendspin_playing(1);
+                    if (started) {
+                        if (have_title) display_sendspin_title(artist, title);
+                        else display_sendspin_clear_title();
+                    }
+                } else if (was_playing) {
+                    display_sendspin_playing(0);                 /* paused or stopped: the pause mark */
+                }
             }
         }
     }
@@ -1417,7 +1473,7 @@ static void *serve(void *arg)
     if (was) { admitted = NULL; stream_set(0); q_flush(); }
     for (int i = 0; i < 16; i++) if (live[i] == s) live[i] = NULL;
     pthread_mutex_unlock(&adm_lock);
-    if (was) screen_music_gone();
+    if (was) { screen_music_gone(); display_sendspin_playing(0); }
     ws_close(&s->ws); pthread_mutex_destroy(&s->send_lock); pthread_mutex_destroy(&s->art_lock); pthread_mutex_destroy(&s->meta_lock);
     LOGT(LOG_MUSIC, "sendspin: session closed\n");
     free(plain); free(s->frag); free(s->art_in); free(s->due); free(s->meta_due); free(s);
@@ -1592,7 +1648,7 @@ int sendspin_unpaired(int set)
         struct session *s = admitted; int gone = 0;
         if (s && s->psk_cat != PSK_LONGTERM && !s->pairing && !s->closing) { s->admitted = 0; admitted = NULL; stream_set(0); q_flush(); goodbye(s, "pairing_required"); gone = 1; }
         pthread_mutex_unlock(&adm_lock);
-        if (gone) screen_music_gone();
+        if (gone) { screen_music_gone(); display_sendspin_playing(0); }
     }
     return set != 0;
 }

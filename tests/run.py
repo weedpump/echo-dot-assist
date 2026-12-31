@@ -71,6 +71,7 @@ TESTS = [
     ("wake-clips", [PY, "tests/fake_web_wakeclips.py"]),
     ("improv", [PY, "tests/fake_improv.py"]),
     ("bt-proxy", [PY, "tests/fake_ha_bt_proxy.py"]),
+    ("avrcp", [PY, "tests/fake_avrcp.py"]),
     ("dropin", [PY, "tests/fake_ha_dropin.py"]),
     ("hfp", [PY, "tests/fake_hfp.py"]),
     ("bt-reconnect", [PY, "tests/fake_bt_reconnect.py"]),
@@ -116,6 +117,8 @@ TESTS = [
     ("screen", [PY, "tests/fake_screen.py"]),
     ("screen-9", [PY, "tests/fake_screen.py", "--legacy"]),
     ("screen-words", [PY, "tests/fake_screen_words.py"]),
+    ("display", [PY, "tests/fake_ha_display.py"]),
+    ("display-music", [PY, "tests/fake_ha_display_music.py"]),
     ("ma-api", [PY, "tests/fake_ma_api.py"]),
     ("otatool", ["sh", "tests/otatool_test.sh"]),
     ("overlay", [PY, "tests/overlay_test.py"]),
@@ -141,9 +144,9 @@ DURATIONS = {
     "plugins-lan": 21, "arb-kiosk": 19, "arb-rounds": 19, "wakesound": 19, "mww": 19, "wake-sound-auto": 19,
     "sendspin": 17, "sendspin-14": 17, "update": 17, "esphome-buttons": 17, "time": 16, "plugins-ha": 16, "esphome-address": 15,
     "sendspin-9": 15, "timer-sound": 13, "radio": 25, "talk-duplex": 78, "plugins-button": 12, "volumes": 15,
-    "plugins-listen": 11, "arb-join": 10, "clock-step": 9, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6,
+    "plugins-listen": 11, "arb-join": 10, "clock-step": 9, "arb-ring": 9, "arb-afe": 16, "davs": 8, "remote-bargein": 7, "bt-proxy": 6, "avrcp": 8,
     "ring-live-acs": 6, "ring": 5, "ring-designs": 5, "wyoming": 4, "ring-acs": 28, "remote-followup": 2,
-    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "instance": 15, "wake-clips": 24, "web-conns": 25, "clock": 22, "offline-ring": 17
+    "artifacts": 1, "otatool": 1, "overlay": 1, "log-detail": 25, "instance": 15, "wake-clips": 24, "web-conns": 25, "clock": 22, "display": 36, "display-music": 8, "offline-ring": 17
 }
 DEFAULT_SECS = 60
 

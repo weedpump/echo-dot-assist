@@ -5,6 +5,7 @@
 #include "../../src/hassmic/core.h"
 #include "../../src/hassmic/clock.h"
 #include "../../src/hassmic/display.h"
+#include "../../src/hassmic/displaytext.h"
 #include "../../src/hassmic/ringlive.h"
 #include <math.h>
 #include <pthread.h>
@@ -114,6 +115,63 @@ static int pic(void)
 static void want(const char *a, const char *b, const char *c, const char *d, const char *e)
 {
     const char *l[5] = { a, b, c, d, e }; for (int i = 0; i < 5; i++) snprintf(want_pic[i], 23, "%-21s", l[i]);
+}
+/* the free-text layers (display.c + displaytext.c): the glyph map copied into the fake LED folder, the expected
+ * picture from displaytext itself (its layout and glyphs are displaytext_test.c's), so what is checked here is the
+ * layer, its timing, priorities and the return to the face */
+static struct display_font tfont;
+static void tfont_copy(void)
+{
+    FILE *in = fopen("tests/unit/display_font.json", "rb"), *out;
+    char p[200]; snprintf(p, sizeof p, "%s/LEDSegmentConfig.json", dir);
+    if (!in || !(out = fopen(p, "wb"))) { if (in) fclose(in); fails++; return; }
+    char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in))) if (fwrite(b, 1, n, out) != n) { fails++; break; }
+    fclose(in); fclose(out);
+}
+static int tfont_load(void)
+{
+    char p[200]; snprintf(p, sizeof p, "%s/LEDSegmentConfig.json", dir);
+    FILE *f = fopen(p, "rb"); if (!f) return -1;
+    static char js[1 << 18]; size_t n = fread(js, 1, sizeof js - 1, f); fclose(f); js[n] = 0;
+    return display_font_load(&tfont, js, n);
+}
+static int canvas_is_line(const struct display_line *l, int shift)
+{
+    unsigned char c[5][21]; memset(c, 0, sizeof c);
+    display_line_draw(l, shift, c);
+    for (int r = 0; r < 5; r++) for (int x = 0; x < 21; x++) if (dot(r, x) != c[r][x]) return 0;
+    return 1;
+}
+static int canvas_is(const char *text, int upper, int shift)
+{
+    struct display_line l;
+    if (display_line_build(&tfont, text, upper, &l)) return 0;
+    return canvas_is_line(&l, shift);
+}
+static int canvas_some_shift(const char *text, int upper)
+{
+    struct display_line l;
+    if (display_line_build(&tfont, text, upper, &l)) return 0;
+    int cycle = l.width + DISPLAY_SCROLL_GAP;
+    if (!display_line_scrolls(&l)) return canvas_is_line(&l, 0);
+    for (int sh = 0; sh < cycle; sh++) if (canvas_is_line(&l, sh)) return 1;
+    return 0;
+}
+static int settled(void) { for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) if (dot(r, c) < 0) return 0; return 1; }
+static int wait_canvas(const char *text, int upper, int shift, int ms)
+{
+    for (int i = 0; i < ms / 20; i++) { if (settled() && canvas_is(text, upper, shift)) return 1; usleep(20000); }
+    return settled() && canvas_is(text, upper, shift);
+}
+static int wait_scroll(const char *text, int upper, int ms)
+{
+    for (int i = 0; i < ms / 20; i++) { if (settled() && canvas_some_shift(text, upper)) return 1; usleep(20000); }
+    return settled() && canvas_some_shift(text, upper);
+}
+static int wait_away(const char *text, int upper, int ms)
+{
+    for (int i = 0; i < ms / 20; i++) { if (settled() && !canvas_some_shift(text, upper)) return 1; usleep(20000); }
+    return settled() && !canvas_some_shift(text, upper);
 }
 static int dark(void) { for (int i = 0; i < 3; i++) { const char *t = get(file(led, i, "frame")); if (strlen(t) != 72 || strspn(t, "0") != 72) return 0; } return 1; }
 static int bright_want; static int bright(void) { for (int i = 0; i < 3; i++) if (atoi(get(file(led, i, "brightness"))) != bright_want) return 0; return 1; }
@@ -263,7 +321,7 @@ static void notable(void)
     bright_want = 255; check(until(pic, 3000) && until(bright, 500), "no table: 111 a dot, brightness the plain scale");
 }
 /* the time as the face draws it, in a zone and out of another.  Read back by the digits' own table, two spellings of
- * the font (here from stock's LEDSegmentConfig.json: column * 5 + row of each lit dot) */
+ * the font (here from the independent display_font.json fixture: column * 5 + row of each lit dot) */
 static int face_is(int h, int m, int lead)
 {
     static const char *const seg[10] = { "0,1,2,3,4,5,9,10,14,15,16,17,18,19", "10,11,12,13,14", "0,2,3,4,5,7,9,10,12,14,15,16,17,19",
@@ -312,6 +370,284 @@ static void clockface(void)
     zoned = 1; check(until(face_now, 3000), "both set: the time");
 }
 
+static void texts(void)
+{
+    char e[80];
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    check(!tfont_load(), "the glyph map of the fake Echos folder loads");
+    display_auto(0); display_timers(0);
+    display_start();
+    check(until(settled, 3000) && !dark(), "the face is drawn first");
+
+    /* free text, centred, as the font lays it out */
+    const char *hi = "Hi \xc3\xa4";
+    check(!display_text_show(hi, 3, 0), "a UTF-8 text is taken");
+    check(wait_canvas(hi, 0, 0, 3000), "Hi ä (UTF-8) drawn centred, dot for dot");
+    check(wait_away(hi, 0, 4500), "after its 3 s the face is back");
+
+    /* manual text is never uppercased; auto-generated text with the setting on is */
+    display_uppercase(0);
+    check(!display_text_show("abc", 3, 1) && wait_canvas("abc", 0, 0, 2500), "uppercase off: generated text stays as it is");
+    display_uppercase(1);
+    check(!display_text_show("abc", 3, 1) && wait_canvas("ABC", 0, 0, 2500), "uppercase on: generated text in capitals");
+    check(!display_text_show("abc", 3, 0) && wait_canvas("abc", 0, 0, 2500), "manual text (uppercase 0) is never uppercased");
+    check(display_uppercase(-1) == 1, "the setting reads back");
+
+    /* refused: not UTF-8, too long, negative timeout; nothing shown changes */
+    check(display_text_show("\xff\xfe", 3, 0) == -1 && display_text_show("\xe2\x98", 3, 0) == -1, "invalid UTF-8 refused");
+    { char big[300]; memset(big, 'a', 256); big[256] = 0; check(display_text_show(big, 3, 0) == -1, "over 255 bytes refused"); }
+    check(display_text_show("ok", -1, 0) == -1 && display_text_show("ok", 301, 0) == -1, "timeouts out of range refused");
+    check(wait_canvas("abc", 0, 0, 1000), "a refused text leaves the one shown");
+
+    /* timeout 0: the width gives the time (3 s when it fits) */
+    check(!display_text_show("ab", 0, 0) && wait_canvas("ab", 0, 0, 1000), "timeout 0: shown");
+    usleep(1800000); check(settled() && canvas_is("ab", 0, 0), "timeout 0: still there after 1.8 s");
+    check(wait_away("ab", 0, 4500), "timeout 0: gone after its 3 s (the face back)");
+
+    /* 21.6°C is 23 columns with the stock spacing: it scrolls rather than squeezing glyphs together */
+    check(!display_text_show("21.6\xc2\xb0" "C", 2, 0) && wait_scroll("21.6\xc2\xb0" "C", 0, 1500),
+          "21.6°C keeps its glyph gaps and scrolls");
+    check(wait_away("21.6\xc2\xb0" "C", 0, 3000), "after its 2 s the face is back");
+
+    /* the scroll speed is a setting (1..20 columns a second, default 6), clamped */
+    check(display_scroll_speed(-1) == DISPLAY_SCROLL_DEFAULT, "scroll speed default: %d columns/s", display_scroll_speed(-1));
+    display_scroll_speed(0); check(display_scroll_speed(-1) == DISPLAY_SCROLL_MIN, "scroll speed 0 clamped to the minimum");
+    display_scroll_speed(99); check(display_scroll_speed(-1) == DISPLAY_SCROLL_MAX, "scroll speed 99 clamped to the maximum");
+    display_scroll_speed(DISPLAY_SCROLL_DEFAULT);
+
+    /* a long text scrolls: the picture moves left, then the face returns when its time is up */
+    const char *long_text = "This title does not fit the matrix at all";
+    check(!display_text_show(long_text, 5, 0) && wait_scroll(long_text, 0, 2500), "a long text scrolls");
+    unsigned char first[5][21];
+    for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) first[r][c] = (unsigned char)(dot(r, c) != 0);
+    usleep(450000);
+    check(wait_scroll(long_text, 0, 2000), "still a marquee frame after 450 ms");
+    int moved = 0; for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) if ((first[r][c] != 0) != (dot(r, c) != 0)) moved = 1;
+    check(moved, "the marquee moved");
+    check(wait_away(long_text, 0, 6500), "after its 5 s the face is back");
+
+    /* an empty text clears what was shown */
+    check(!display_text_show("AB", 30, 0) && wait_canvas("AB", 0, 0, 1000), "a text shown for 30 s");
+    check(!display_text_show("", 1, 0) && wait_away("AB", 0, 1500), "an empty text takes it away at once");
+
+    /* priorities: timers over the text; clock_show's hold over the text; both give the text back */
+    display_timers(1);
+    check(!display_text_show("HI", 30, 0) && wait_canvas("HI", 0, 0, 1000), "text for the priority checks");
+    pthread_mutex_lock(&core_lock); running = 1; left = 64500; pthread_mutex_unlock(&core_lock);
+    { int gone = 0; for (int i = 0; i < 80 && !gone; i++) { usleep(20000); gone = settled() && !canvas_is("HI", 0, 0); } check(gone, "a running timer takes over the text"); }
+    pthread_mutex_lock(&core_lock); left = 3600000; pthread_mutex_unlock(&core_lock);
+    check(wait_canvas("HI", 0, 0, 2500), "an hour and more left: the text again (the dot stays)");
+    pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
+    check(!display_show("8", 2, e, sizeof e) && wait_canvas("8", 0, 0, 1000), "clock_show's hold over the text");
+    check(wait_canvas("HI", 0, 0, 3500), "after the hold: the text returns");
+
+    /* the display off hides all of it; on again shows the text still valid */
+    display_on(0); check(until(dark, 1500), "off: dark");
+    display_on(1); check(wait_canvas("HI", 0, 0, 2500), "on again: the text");
+
+    /* shutdown: dark, and another text is not drawn after it */
+    display_shutdown(); check(dark(), "shutdown: dark");
+    display_text_show("ZZ", 5, 0); usleep(500000); check(dark(), "nothing drawn after the shutdown");
+    display_font_free(&tfont);
+}
+
+static void music(void)
+{
+    char e[80]; const char *pause = "\xe2\x8f\xb8";
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    check(!tfont_load(), "music: the glyph map loads");
+    display_auto(0); display_timers(0);
+    display_start();
+    check(until(settled, 3000) && !dark(), "music: the face first");
+
+    /* a short title fits and is centred; generated text is in capitals while the setting is on */
+    display_uppercase(1);
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2500),
+          "Sendspin: Artist - Title in capitals, centred");
+    display_uppercase(0);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("a - c", 0, 0, 2500),
+          "uppercase off: as the player wrote it");
+    display_uppercase(1);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "solo") == 0 && wait_canvas("SOLO", 0, 0, 2500), "no artist: the title alone");
+    /* ported regression checks on the new renderer: German capitals and the 255-byte edge, with the
+     * caller's buffer checks for the two bytes over and the ß expansion (255 bytes accepted, 256 refused) */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, "\xc3\x9f") == 0 && wait_canvas("SS", 0, 0, 2500),
+          "Sendspin title: ß becomes SS in capitals");
+    { char big[260]; memset(big, 'a', 255); big[255] = 0;
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, big) == 0, "a 255-byte title is taken");
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, "x") == 0 && wait_canvas("X", 0, 0, 2000), "a title replaces it");
+      memset(big, 'a', 256); big[256] = 0;
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, big) == -1 && wait_away("X", 0, 2000),
+            "a 256-byte title is refused and clears the old title");
+      memset(big, 'a', 252); big[252] = 0xc3; big[253] = 0x9f; big[254] = 0xc3; big[255] = 0x9f; big[256] = 0;
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, big) == -1, "256 bytes with two ß is refused too"); }
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, NULL, "\xe2\x98") == -1, "truncated UTF-8 title refused");
+
+    /* one pass, then the face while the music still plays; a new title shows again */
+    display_scroll_speed(20);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "SONG TITLE") == 0 && wait_scroll("SONG TITLE", 0, 2000),
+          "a scrolling title shows");
+    check(wait_away("SONG TITLE", 0, 4000), "after one pass the face is back (music still playing)");
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "NEW SONG") == 0 && wait_scroll("NEW SONG", 0, 2000),
+          "a new title shows again");
+    display_scroll_speed(DISPLAY_SCROLL_DEFAULT);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "short title back");
+    check(wait_away("A - C", 0, 4000), "a short title shows for 3 s, then the face");
+
+    /* a long title scrolls, changing columns over time */
+    const char *long_t = "THE LONG ARTIST - A TITLE THAT WILL NOT FIT THE MATRIX";
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "the long artist", "a title that will not fit the matrix") == 0
+          && wait_scroll(long_t, 0, 2500), "a long title scrolls");
+    unsigned char first[5][21];
+    for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) first[r][c] = (unsigned char)(dot(r, c) != 0);
+    usleep(450000);
+    check(wait_scroll(long_t, 0, 2000), "still scrolling after 450 ms");
+    int moved = 0; for (int r = 0; r < 5; r++) for (int c = 0; c < 21; c++) if ((first[r][c] != 0) != (dot(r, c) != 0)) moved = 1;
+    check(moved, "the title moved");
+
+    /* an empty title, a title too long and one not UTF-8 all clear the source's title, never stale */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "") == 0 && wait_away(long_t, 0, 2500), "an empty title clears it");
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "title back");
+    { char big[300]; memset(big, 'a', 260); big[260] = 0;
+      check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", big) == -1 && wait_away("A - C", 0, 2500), "over 255 bytes refused, the old title gone"); }
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "title back again");
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "\xff\xfe") == -1 && wait_away("A - C", 0, 2500), "not UTF-8 refused, the old title gone");
+
+    /* a source switch clears the other's title at once: no stale title */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "o", "x") == 0 && wait_canvas("O - X", 0, 0, 2000), "Sendspin playing");
+    display_music_playing(DISPLAY_MUSIC_A2DP, 1);
+    check(wait_away("O - X", 0, 2500), "A2DP starts: Sendspin's title gone at once");
+    check(display_music_title(DISPLAY_MUSIC_A2DP, "p", "x") == 0 && wait_canvas("P - X", 0, 0, 2000), "A2DP's title shows");
+    /* a late title from the source that is not playing is ignored (no stale title after a switch) */
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "z", "y") == -1, "a title of the inactive source is refused");
+    usleep(300000);
+    check(settled() && canvas_is("P - X", 0, 0), "the active source's title is still the one shown");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    check(wait_away("P - X", 0, 2500), "Sendspin starts: A2DP's title gone at once");
+    check(display_music_title(DISPLAY_MUSIC_A2DP, "q", "r") == -1, "A2DP's late title while Sendspin plays is refused");
+    usleep(300000);
+    check(settled() && !canvas_is("Q - R", 0, 0), "and does not appear");
+    display_music_title(DISPLAY_MUSIC_SENDSPIN, "n", "x");
+    check(wait_canvas("N - X", 0, 0, 2000), "Sendspin's new title shows");
+    /* the old source reporting a stop does not touch the active one */
+    display_music_playing(DISPLAY_MUSIC_A2DP, 0);
+    usleep(300000);
+    check(settled() && canvas_is("N - X", 0, 0), "the other source's stop leaves the playing title alone");
+
+    /* pause/stop: the pause mark for two seconds, then the face */
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
+    check(wait_canvas(pause, 0, 0, 2500), "stopped: the pause mark");
+    check(wait_away(pause, 0, 3800), "after two seconds the face is back");
+    /* pause interrupted by play at once */
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "title shown");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
+    check(wait_canvas(pause, 0, 0, 2500), "pause mark");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    check(wait_away(pause, 0, 1500) && wait_away("A - C", 0, 1500), "played again within the two seconds: pause mark gone and the old title cleared");
+    display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c");
+
+    /* timers over music, clock_show's hold over music; both give the title back */
+    display_timers(1);
+    pthread_mutex_lock(&core_lock); running = 1; left = 64500; pthread_mutex_unlock(&core_lock);
+    { int gone = 0; for (int i = 0; i < 80 && !gone; i++) { usleep(20000); gone = settled() && !canvas_is("A - C", 0, 0); } check(gone, "a running timer over the title"); }
+    pthread_mutex_lock(&core_lock); left = 3600000; pthread_mutex_unlock(&core_lock);
+    check(wait_canvas("A - C", 0, 0, 2500), "an hour left: the title again (the dot stays)");
+    pthread_mutex_lock(&core_lock); running = 0; pthread_mutex_unlock(&core_lock);
+    display_timers(0);
+    check(!display_show("8", 2, e, sizeof e) && wait_canvas("8", 0, 0, 1500), "clock_show's hold over the title");
+    check(wait_canvas("A - C", 0, 0, 3500), "after the hold: the title returns");
+
+    /* display off hides the title; on shows it still valid */
+    display_on(0); check(until(dark, 1500), "off: dark");
+    display_on(1); check(wait_canvas("A - C", 0, 0, 2500), "on again: the title");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
+    display_font_free(&tfont);
+}
+
+static void scroll_timing(void)
+{
+    char e[80]; led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    check(!tfont_load(), "scroll: the fixture map loads");
+    display_auto(0); display_timers(0);
+    display_start();
+    check(until(settled, 3000) && !dark(), "scroll: the face first");
+
+    /* changing the scroll speed keeps the current marquee column and recalculates the automatic lifetime */
+    const char *long_text = "This title does not fit the matrix at all";
+    display_scroll_speed(20);
+    check(!display_text_show(long_text, 0, 0) && wait_scroll(long_text, 0, 2000), "scroll: long text scrolling at 20 columns/s");
+    struct display_line ll;
+    check(display_line_build(&tfont, long_text, 0, &ll) == 0 && display_line_scrolls(&ll), "scroll: line built");
+    int cycle = ll.width + DISPLAY_SCROLL_GAP, before = -1, after = -1;
+    for (int i = 0; i < cycle; i++) if (canvas_is_line(&ll, i)) { before = i; break; }
+    check(before >= 0, "scroll: current column found (%d)", before);
+    display_scroll_speed(2);
+    usleep(60000);
+    for (int i = 0; i < cycle; i++) if (canvas_is_line(&ll, i)) { after = i; break; }
+    check(after >= before && after <= before + 2, "scroll: speed change keeps the position (before %d, after %d)", before, after);
+    usleep(2500000);
+    check(settled() && canvas_some_shift(long_text, 0), "scroll: automatic duration recalculated for the slower speed");
+    check(!display_text_show("", 1, 0) && wait_away(long_text, 0, 1500), "scroll: auto text cleared");
+
+    /* an explicit timeout remains its own time across a speed change */
+    display_scroll_speed(1);
+    check(!display_text_show(long_text, 2, 0) && wait_scroll(long_text, 0, 2000), "scroll: explicit timeout text scrolling at 1 column/s");
+    display_scroll_speed(20);
+    usleep(1000000);
+    check(settled() && canvas_some_shift(long_text, 0), "scroll: explicit timeout is not shortened by a speed change");
+    check(wait_away(long_text, 0, 2000), "scroll: explicit timeout still ends after its 2 s");
+    display_scroll_speed(DISPLAY_SCROLL_DEFAULT);
+
+    /* a music title's progression is frozen while manual text hides it */
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "freeze: title shown");
+    check(!display_text_show("HI", 30, 0) && wait_canvas("HI", 0, 0, 1500), "freeze: manual text covers the title");
+    usleep(3500000);
+    check(settled() && canvas_is("HI", 0, 0), "freeze: title does not expire while hidden");
+    check(!display_text_show("", 1, 0) && wait_canvas("A - C", 0, 0, 2000), "freeze: title resumes when manual text clears");
+    check(wait_away("A - C", 0, 4500), "freeze: resumed title completes its pass");
+    display_music_playing(DISPLAY_MUSIC_SENDSPIN, 0);
+    display_font_free(&tfont);
+}
+
+static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static volatile int hammer_done;
+static void *hammer(void *arg)
+{
+    int id = (int)(intptr_t)arg;
+    char e[80];
+    while (!hammer_done) {
+        if (id == 0) { display_text_show("Caf\xc3\xa9 \xe2\x98\x81", 2, 0); }
+        else if (id == 1) { display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1); display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "b");
+                            display_music_playing(DISPLAY_MUSIC_A2DP, 1); display_music_title(DISPLAY_MUSIC_A2DP, "c", "d"); }
+        else if (id == 2) { display_uppercase(id & 1); display_scroll_speed(1 + (int)(mono_ms() % 20)); }
+        else { display_show(id & 1 ? "21\xc2\xb0" "C sun" : "cloud", 1, e, sizeof e); }
+        usleep(1500);
+    }
+    return NULL;
+}
+
+static void concurrent(void)
+{
+    led = "aw21036"; value = 0xa2;
+    tfont_copy();
+    pthread_t th[4];
+    for (int i = 0; i < 4; i++) check(!pthread_create(&th[i], NULL, hammer, (void *)(intptr_t)i), "hammer thread started");
+    display_auto(0); display_timers(1);
+    display_start();
+    usleep(1200000);
+    hammer_done = 1;
+    for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+    display_shutdown();
+    check(dark(), "after concurrent texts, music and settings: dark at the end");
+    display_font_free(&tfont);
+}
+
 int main(void)
 {
     struct display_duty d[DISPLAY_STEPS];
@@ -349,6 +685,10 @@ int main(void)
     echo(none, NULL, NULL, NULL);
     echo(notable, "aw21036", "device/whitebalance", "led_display_config.json");
     echo(clockface, "aw21036", "device/whitebalance", NULL);
+    echo(texts, "aw21036", "device/whitebalance", NULL);
+    echo(music, "aw21036", "device/whitebalance", NULL);
+    echo(scroll_timing, "aw21036", "device/whitebalance", NULL);
+    echo(concurrent, "aw21036", "device/whitebalance", NULL);
     for (int st; wait(&st) > 0; ) fails += WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     char c[100]; snprintf(c, sizeof c, "rm -rf %s", dir); if (system(c)) fails++;
     printf("display_test: %s\n", fails ? "FAILED" : "all ok");

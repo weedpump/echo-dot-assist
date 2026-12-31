@@ -38,7 +38,8 @@ or clearing the note restores the fixed name without a restart. This option is n
 
 - **Codecs:** SBC, AAC, aptX and aptX HD, whichever the phone offers.
 - **Media controls** (AVRCP): the Echo can pause and resume the phone, and with
-  [double and triple press](Buttons.md#double-and-triple-press) the action button skips tracks.
+  [double and triple press](Buttons.md#double-and-triple-press) the action button skips tracks. On an Echo Dot 5 with
+  clock, the phone's artist and title also scroll on the [matrix display](Matrix-display.md#music-titles).
 - **One source at a time, the newest wins:** a phone that starts playing pauses Music Assistant (the whole group the
   Echo is in), and Music Assistant starting on the Echo pauses the phone.
 - **"Alexa, stop"** pauses the phone, and **the action button** pauses and resumes it. A phone without media controls
