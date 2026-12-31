@@ -80,6 +80,10 @@ int main(void)
     check(!display_line_build(&f, "21\xc2\xb0" "C", 0, &l) && l.width == 16 && l.n == 4
           && l.x[0] == 0 && l.x[1] == 5 && l.x[2] == 9 && l.x[3] == 12,
           "21°C: 4 + 1 + 3 + 1 + 2 + 1 + 4 = 16 columns, glyphs a blank column apart");
+    /* 21.6°C is 23 columns with the usual gap and 18 without: the compact layout fits and stays still */
+    check(!display_line_build(&f, "21.6\xc2\xb0" "C", 0, &l) && l.width == 18 && l.n == 6 && !display_line_scrolls(&l)
+          && l.x[0] == 0 && l.x[1] == 4 && l.x[2] == 7 && l.x[3] == 8 && l.x[4] == 12 && l.x[5] == 14,
+          "21.6°C: compact spacing (18 columns), no marquee");
     unsigned char cv[5][21];
     render(&f, "21\xc2\xb0" "C", 0, 0, cv);
     /* 21°C from column 2 (centred): the picture display_test.c has for the stock wide font */
@@ -117,9 +121,10 @@ int main(void)
     render(&f, "HI", 0, 0, b);
     check(!memcmp(a, b, sizeof a), "a line that fits does not scroll");
 
-    /* auto duration: 3 s when it fits, one pass + 1 s when it scrolls */
-    check(display_line_auto_ms(16) == 3000 && display_line_auto_ms(22) == (22 + DISPLAY_SCROLL_GAP) * DISPLAY_SCROLL_MS + 1000,
-          "auto duration from the width");
+    /* auto duration: 3 s when it fits, one full pass at the column time when it scrolls */
+    check(display_line_auto_ms(16, 200) == 3000 && display_line_auto_ms(22, 200) == 22 * 200 + 100
+          && display_line_auto_ms(22, 50) == 22 * 50 + 25 && display_line_auto_ms(22, 0) == 22 + 0,
+          "auto duration from the width and the column time");
 
     /* UTF-8: strict as displayd_text_valid */
     check(display_utf8_valid("Caf\xc3\xa9 \xe2\x98\x81\xef\xb8\x8f", &n) && n == 12, "valid UTF-8, bytes counted");

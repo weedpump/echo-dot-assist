@@ -230,7 +230,7 @@ const LAYOUT = {
           ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press', 'button_reset'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Connection', 'offline_ring'], ['Clock display', 'clock_display', 'clock_auto_brightness', 'clock_darkest', 'clock_brightness', 'clock_face', 'clock_12h', 'clock_timers'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS],
-    ['Matrix display', 'display_uppercase', 'display_assist_replies', 'display_on', 'display_adaptive_brightness', 'display_brightness', 'display_clock_24h']],
+    ['Matrix display', 'display_uppercase', 'display_assist_replies', 'display_scroll_speed', 'display_on', 'display_adaptive_brightness', 'display_brightness', 'display_clock_24h']],
 };
 
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
@@ -242,6 +242,7 @@ const HELP = {
   display_text_timeout: { ha: true, help: 'How long text sent from this page or Home Assistant stays on the matrix. Choose 1–300 seconds, or 0 to let the display calculate a duration from the text width (3 seconds when it fits, one scroll through otherwise).' },
   display_clock_24h: { ha: true, help: 'Shows the clock in 24-hour format instead of 12-hour format.' },
   display_uppercase: { ha: true, help: 'Shows text this Echo generates itself — song titles and artist names from Bluetooth or Music Assistant — in capitals, which the matrix font reads better. Text you type in yourself stays as you wrote it.' },
+  display_scroll_speed: { ha: true, help: 'How fast text longer than the matrix scrolls across it, in columns per second (1–20, default 6). Text that fits is shown still, without scrolling; a music title scrolls one full pass and then the clock returns, and the next track shows it again. Changes apply at once.' },
   display_assist_replies: { ha: true, help: 'Puts what Home Assistant\'s Assist answers on the matrix when the answer plainly states one of its facts: a temperature with its weather symbol, the day\'s high and low, or a humidity or battery level. It reads German and English, and it is careful: an answer that states none of those shows nothing, so a number from an unrelated reply never reaches the display. The question you asked helps read a bare number: "45%" after "how is the battery?" is a battery level. What shows goes back to the clock when "Display text stays for" has passed.' },
   mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
   noise_reduction: { help: 'Takes steady background noise (fans, traffic, the dishwasher) out of what speech-to-text hears, by up to 6, 9 or 12 dB. The wake word always gets the untouched sound. Try it if commands fail in a noisy room.' },
@@ -550,6 +551,10 @@ const SUB = {
   clock_face: 'The time alone, or in turns with a text from Home Assistant',
   clock_12h: '1 to 12 in place of 0 to 23',
   clock_timers: 'A timer counts its last hour down in place of the time',
+  display_text_timeout: 'How long text sent from this page or Home Assistant stays on the matrix',
+  display_uppercase: 'Music titles in capitals, which the matrix font reads better',
+  display_assist_replies: 'Turns Assist answers into facts on the matrix (temperature, humidity, battery)',
+  display_scroll_speed: 'How fast long text and music titles scroll across the matrix',
   screen_brightness_auto: 'Follows the room\'s light, as on a stock Echo Show',
   screen_brightness: 'The level with adaptive brightness off',
   screen_brightness_adjust: 'Brighter or dimmer than Amazon\'s curve, with adaptive on',

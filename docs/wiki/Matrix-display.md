@@ -7,11 +7,12 @@ This fork pins Fire OS 6.5.7.5 / **8349**; the glyph map (`LEDSegmentConfig.json
 comes with the update and is mounted at every start (and used by Hassmic's own text renderer).
 
 > [!TIP]
-> **The short version.** On the Echo Dot 5 with clock, the matrix shows the clock when nothing else does. Music titles
-> scroll across it, a timer counts down on it, a volume change shows the level for three seconds, and the **Lights**
-> page has a **Clock display** card, a **Matrix display** card (uppercase, Assist replies) and a **Matrix text** card
-> where you choose what it does. Assist replies show weather, high and low, a humidity or a battery level — and nothing
-> at all when the answer states no such fact. The clock's own settings are in
+> **The short version.** On the Echo Dot 5 with clock, the matrix shows the clock when nothing else does. A music title
+> scrolls across it once and then the clock returns; a timer counts down on it, a volume change shows the level for
+> three seconds, and the **Lights** page has a **Clock display** card, a **Matrix display** card (uppercase, Assist
+> replies, scroll speed) and a **Matrix text** card where you choose what it does. Text that fits is shown still, not
+> scrolled. Assist replies show weather, high and low, a humidity or a battery level — and nothing at all when the
+> answer states no such fact. The clock's own settings are in
 > [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display).
 
 - [Which Echos](#which-echos)
@@ -41,12 +42,15 @@ Whichever Hassmic decides is most important; what shows for a while returns to w
 | a volume number | the volume changes (keys, page or Home Assistant), for three seconds |
 | text you send | through the **Matrix text** card, Home Assistant's text entity or action, for **Display text timeout** seconds |
 | what Assist answered | with **Show Assist replies** on, when the answer states a fact the display can show |
-| a music title | Music Assistant plays here, or a phone plays over Bluetooth; `Artist - Title` scrolls across the matrix |
+| a music title | Music Assistant plays here, or a phone plays over Bluetooth; `Artist - Title` scrolls one full pass (3 seconds when it fits), then the clock returns; the next track shows it again |
 | `⏸` | music pauses or stops, for two seconds, then the clock returns |
 | the clock | nothing else shows; 24- or 12-hour, or the temperature face taking turns with the last `clock_show` text (see [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)) |
 
 A text or a reply stays for **Display text timeout**; at 0 Hassmic judges its time from its width (3 seconds when it fits,
-one full scroll through otherwise). Music plays on until it stops; a title that is longer than the display scrolls.
+one full scroll through otherwise). Text that fits the 21 columns at the usual spacing, or at compact spacing without
+blank columns between glyphs, is shown still instead of scrolling. A music title shows one full pass (or 3 seconds when
+it fits) and then the clock returns while the music plays on; a new track shows its title again. While a timer, a
+`clock_show` hold or the volume hides a title, its time stands still and it finishes its pass when it returns.
 
 ## The Lights page
 
@@ -56,7 +60,7 @@ entities; [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display)); th
 
 | Card | What is in it |
 |---|---|
-| **Matrix display** | **Uppercase display text**, **Show Assist replies** |
+| **Matrix display** | **Uppercase display text**, **Show Assist replies**, **Scroll speed** |
 | **Matrix text** | A text box (up to 255 bytes of UTF-8) and its **Show text** button, and **Display text timeout** |
 
 Text from the **Matrix text** card, the **Matrix text** entity in Home Assistant and the action `matrix_display_text`
@@ -70,10 +74,12 @@ When Music Assistant plays on the Echo (a Sendspin player) or a phone plays over
 stopping replaces it with `⏸` for two seconds, then the clock returns. The title comes from the music server or from
 the phone's own player (AVRCP), not from the audio itself, so a stream without metadata shows nothing.
 
-The matrix is small: a title longer than the display scrolls across it one column every 120 ms, and the clock
-returns when the music stops or pauses. An empty title, one over 255 bytes or one that is not UTF-8 clears the source's
-title, and a source starting clears the other's, so no stale title stays after a switch. Only what the font has is
-shown.
+The matrix is small: a title longer than the display scrolls across it once and then the clock returns, and a title
+that fits is shown still for three seconds; a new track brings the title back. **Scroll speed** (1 to 20 columns per
+second, 6 by default; also in Home Assistant) sets how fast long text and titles move, and changes apply at once.
+Pausing or stopping replaces the title with `⏸` for two seconds; after that the clock returns. An empty title, one over
+255 bytes or one that is not UTF-8 clears the source's title, and a source starting clears the other's, so no stale
+title stays after a switch. Only what the font has is shown.
 
 ## Uppercase display text
 

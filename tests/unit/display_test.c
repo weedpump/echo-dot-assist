@@ -401,6 +401,19 @@ static void texts(void)
     usleep(1800000); check(settled() && canvas_is("ab", 0, 0), "timeout 0: still there after 1.8 s");
     check(wait_away("ab", 0, 4500), "timeout 0: gone after its 3 s (the face back)");
 
+    /* 21.6°C fits at compact spacing (23 columns with gaps, 18 without): static, not a loop */
+    check(!display_text_show("21.6\xc2\xb0" "C", 2, 0) && wait_canvas("21.6\xc2\xb0" "C", 0, 0, 1500),
+          "21.6°C fits compactly and is shown still");
+    usleep(600000);
+    check(settled() && canvas_is("21.6\xc2\xb0" "C", 0, 0), "21.6°C is still the same picture after 0.6 s (no marquee)");
+    check(wait_away("21.6\xc2\xb0" "C", 0, 3000), "after its 2 s the face is back");
+
+    /* the scroll speed is a setting (1..20 columns a second, default 6), clamped */
+    check(display_scroll_speed(-1) == DISPLAY_SCROLL_DEFAULT, "scroll speed default: %d columns/s", display_scroll_speed(-1));
+    display_scroll_speed(0); check(display_scroll_speed(-1) == DISPLAY_SCROLL_MIN, "scroll speed 0 clamped to the minimum");
+    display_scroll_speed(99); check(display_scroll_speed(-1) == DISPLAY_SCROLL_MAX, "scroll speed 99 clamped to the maximum");
+    display_scroll_speed(DISPLAY_SCROLL_DEFAULT);
+
     /* a long text scrolls: the picture moves left, then the face returns when its time is up */
     const char *long_text = "This title does not fit the matrix at all";
     check(!display_text_show(long_text, 5, 0) && wait_scroll(long_text, 0, 2500), "a long text scrolls");
@@ -457,6 +470,17 @@ static void music(void)
           "uppercase off: as the player wrote it");
     display_uppercase(1);
     check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "solo") == 0 && wait_canvas("SOLO", 0, 0, 2500), "no artist: the title alone");
+
+    /* one pass, then the face while the music still plays; a new title shows again */
+    display_scroll_speed(20);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "SONG TITLE") == 0 && wait_scroll("SONG TITLE", 0, 2000),
+          "a scrolling title shows");
+    check(wait_away("SONG TITLE", 0, 4000), "after one pass the face is back (music still playing)");
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "", "NEW SONG") == 0 && wait_scroll("NEW SONG", 0, 2000),
+          "a new title shows again");
+    display_scroll_speed(DISPLAY_SCROLL_DEFAULT);
+    check(display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "c") == 0 && wait_canvas("A - C", 0, 0, 2000), "short title back");
+    check(wait_away("A - C", 0, 4000), "a short title shows for 3 s, then the face");
 
     /* a long title scrolls, changing columns over time */
     const char *long_t = "THE LONG ARTIST - A TITLE THAT WILL NOT FIT THE MATRIX";
@@ -596,9 +620,11 @@ static void assist(void)
     display_start();
     check(until(settled, 3000) && !dark(), "assist: the face first");
 
-    /* the reply's fact: 45% fits centred, the symbol with its temperature scrolls */
+    /* the reply's fact: 45% fits centred, ☀ 12°C just fits compactly and is still, a longer fact scrolls */
     check(display_assist_show("45%", 3) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% drawn centred");
-    check(display_assist_show(fact, 3) == 0 && wait_scroll(fact, 0, 2500), "assist: ☀ 12°C scrolls");
+    check(display_assist_show(fact, 3) == 0 && wait_canvas(fact, 0, 0, 2500), "assist: ☀ 12°C fits compactly (21 columns), still");
+    check(display_assist_show("\xe2\x98\x80 12.5\xc2\xb0" "C", 3) == 0 && wait_scroll("\xe2\x98\x80 12.5\xc2\xb0" "C", 0, 2500),
+          "assist: ☀ 12.5°C is too wide and scrolls");
     /* a timeout of its own returns to the face, and clear takes it away at once */
     check(display_assist_show("45%", 2) == 0 && wait_canvas("45%", 0, 0, 2500), "assist: 45% for 2 s");
     check(wait_away("45%", 0, 4000), "assist: gone after its 2 s");
@@ -642,7 +668,7 @@ static void *hammer(void *arg)
         if (id == 0) { display_text_show("Caf\xc3\xa9 \xe2\x98\x81", 2, 0); display_assist_show("45%", 1); }
         else if (id == 1) { display_music_playing(DISPLAY_MUSIC_SENDSPIN, 1); display_music_title(DISPLAY_MUSIC_SENDSPIN, "a", "b");
                             display_music_playing(DISPLAY_MUSIC_A2DP, 1); display_music_title(DISPLAY_MUSIC_A2DP, "c", "d"); }
-        else if (id == 2) { display_volume(42 + (int)(mono_ms() % 10)); display_uppercase(id & 1); }
+        else if (id == 2) { display_volume(42 + (int)(mono_ms() % 10)); display_uppercase(id & 1); display_scroll_speed(1 + (int)(mono_ms() % 20)); }
         else { display_show(id & 1 ? "21\xc2\xb0" "C sun" : "cloud", 1, e, sizeof e); display_volume(7); }
         usleep(1500);
     }

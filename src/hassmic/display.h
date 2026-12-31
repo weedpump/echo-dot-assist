@@ -36,6 +36,11 @@ int  display_12h(int set);             /* "clock_12h": the twelve-hour clock; -1
 int  display_text_show(const char *utf8, int timeout_s, int uppercase);
 int  display_text_valid(const char *utf8); /* what display_text_show takes */
 int  display_uppercase(int set);           /* "display_uppercase", on by default; -1 reads */
+/* "display_scroll_speed", columns per second; the marquee and the text's own duration follow it (default 6) */
+#define DISPLAY_SCROLL_MIN 1
+#define DISPLAY_SCROLL_MAX 20
+#define DISPLAY_SCROLL_DEFAULT 6
+int  display_scroll_speed(int set);        /* -1 reads */
 /* Assist replies (assistreply.c's facts: symbols, digits, °C/%): like display_text_show, its own kind so that a new
  * run, a cancel or an error takes only the reply's text away, never a manual matrix text.  display_assist_clear does
  * nothing when a manual text has replaced it since. */
@@ -43,9 +48,10 @@ int  display_assist_show(const char *utf8, int timeout_s);
 void display_assist_clear(void);
 
 /* Music on the clock: one source shows at a time (a source's start clears the other's title, so no stale title
- * survives a switch).  TITLE: "Artist - Title", scrolling when longer than the matrix, uppercased when
- * "display_uppercase" is on; an empty title clears the source's (0, -1 refused: too long or not UTF-8, and the old
- * title cleared).  On = 0 while it was playing: the pause mark for two seconds, then the face (or what is below). */
+ * survives a switch).  TITLE: "Artist - Title", uppercased when "display_uppercase" is on; a title that fits is shown
+ * still and a longer one scrolls one full pass, then the face returns (3 s when it fits; a new title, a new track,
+ * shows it again); an empty title clears the source's (0, -1 refused: too long or not UTF-8, and the old title
+ * cleared).  On = 0 while it was playing: the pause mark for two seconds, then the face (or what is below). */
 #define DISPLAY_MUSIC_SENDSPIN 1
 #define DISPLAY_MUSIC_A2DP 2
 void display_music_playing(int source, int on);

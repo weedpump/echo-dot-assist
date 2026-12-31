@@ -385,18 +385,22 @@ new keys are not set yet.
 ## Reference: the fork's display features
 
 The matrix is Hassmic's own (`display.c` + `displaytext.c`): free text in stock's glyph map
-(`LEDSegmentConfig.json`, with the fork's fog and ↑ ↓ glyphs), centred when it fits and scrolling otherwise; music
-titles from Music Assistant / Sendspin and Bluetooth AVRCP in capitals with the **Uppercase display text** switch
-(one source at a time, pause mark for two seconds); the volume level for three seconds; Assist replies parsed by
-`assistreply.c` (German and English: temperature with weather symbol, high and low, humidity or battery level, fog
-included, decimal comma as point) with **Show Assist replies**; and text from the **Matrix text** card, Home
-Assistant's text entity or the `matrix_display_text` action, for **Display text timeout** seconds. Timers and
-`clock_show`'s hold stay above all of them. See [Matrix display](../../docs/wiki/Matrix-display.md).
+(`LEDSegmentConfig.json`, with the fork's fog and ↑ ↓ glyphs), centred when it fits (with compact spacing when that
+makes a line fit) and scrolling one pass otherwise; music titles from Music Assistant / Sendspin and Bluetooth
+AVRCP in capitals with the **Uppercase display text** switch (one source at a time, one full pass then back to the
+clock, a new track shows it again, pause mark for two seconds); the volume level for three seconds; Assist replies
+parsed by `assistreply.c` (German and English: temperature with weather symbol, high and low, humidity or battery
+level, fog included, decimal comma as point) with **Show Assist replies**; and text from the **Matrix text** card,
+Home Assistant's text entity or the `matrix_display_text` action, for **Display text timeout** seconds. **Scroll
+speed** (`display_scroll_speed`, 1–20 columns/s, default 6; also a number entity in Home Assistant) sets how fast
+long lines and titles move. Timers and `clock_show`'s hold stay above all of them. See
+[Matrix display](../../docs/wiki/Matrix-display.md).
 
 An Echo that ran this fork's earlier DisplayD build carries its `display_on`, `display_brightness`,
 `display_adaptive_brightness` and `display_clock_24h` over to `clock_display`, `clock_brightness`,
 `clock_auto_brightness` and `clock_12h` once, when the new keys are not set yet; `display_uppercase`,
-`display_assist_replies` and `display_text_timeout` keep their values and appear again as before. The old
+`display_assist_replies` and `display_text_timeout` keep their values and appear again as before;
+`display_scroll_speed` is new with this port. The old
 `matrix_display`, `matrix_display_adaptive_brightness`, `matrix_display_brightness` and `matrix_display_24_hour_clock`
 entities are replaced by the clock's entities of the same meaning (renamed in Home Assistant; automations on them need
 the `clock_*` names). The retired DisplayD backend (`displayd.c`, `displayd_native.cpp`) stays in the tree for the host

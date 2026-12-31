@@ -2,8 +2,9 @@
 """Sendspin music metadata on the clock display (display.c's music layer): a fake Music Assistant (aiosendspin) connects
 to build/hassmic-host-clock with stand-ins of the clock's LED files and the bundle's LEDSegmentConfig.json glyph map:
 the metadata role is announced (only with a display of ours), "Artist - Title" scrolls or centres (capitals with the
-default uppercase setting), a new title replaces the old, stopping shows the pause mark for two seconds and then the
-face, and starting again without metadata shows no stale title."""
+default uppercase setting), a title shows one pass then the face returns while the music plays and a new track shows
+it again, stopping shows the pause mark for two seconds and then the face, and starting again without metadata shows
+no stale title."""
 import asyncio, os, shutil, subprocess, sys, tempfile
 os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")
 from esphome_common import ROOT, check, port_open, until
@@ -11,6 +12,7 @@ from webclient import wait_port
 from aiosendspin.noise import Identity, InMemoryServerPairingStore
 from aiosendspin.server import SendspinServer, ClientAddedEvent
 from aiosendspin.server.roles.metadata.state import Metadata
+import sendspin_compat  # noqa: F401  (set_multichannel_group before aiosendspin 14)
 
 PORT, HTTP_PORT = 16976, 16977
 
@@ -28,13 +30,22 @@ for _k, _dots in __import__("json").load(open(f"{ROOT}/devices/cheesecake/LEDSeg
     FONT[_k] = (len(_cols), _cols)
 
 def _layout(text):
-    glyphs, width = [], 0
+    chs, glyphs = [], []
     for ch in text:
         if ch in ("\ufe0e", "\ufe0f"): continue
         g = FONT.get(ch) or FONT.get(ch.upper()) or FONT.get("?") or FONT.get(" ")
         if not g: continue
-        if glyphs: width += 1
-        glyphs.append((g, width)); width += g[0]
+        chs.append((ch, g))
+    space_w = FONT.get(" ", (2, []))[0]
+    normal = sum(space_w if ch == " " else g[0] for ch, g in chs) + max(0, len(chs) - 1)
+    if normal <= 21: gap, sw = 1, space_w
+    else:
+        compact = sum(1 if ch == " " else g[0] for ch, g in chs)
+        gap, sw = (0, 1) if compact <= 21 else (1, space_w)
+    width = 0
+    for ch, g in chs:
+        if glyphs: width += gap
+        glyphs.append((g, width)); width += sw if ch == " " else g[0]
     return glyphs, width
 
 def _draw(text, shift=0):
@@ -128,6 +139,11 @@ async def main():
         meta.set_metadata(Metadata(artist="a", title="c"))
         check(await wait_text("A - C", 5), "new metadata: A - C replaces the old title")
         check(await wait_away("THE BAND - MY SONG", 2), "the old title is gone")
+        # a title shows for one pass (3 s when it fits), then the face returns while the music still plays;
+        # a new track's metadata shows it again
+        check(await wait_away("A - C", 5), "after its 3 s the face is back while the music still plays")
+        meta.set_metadata(Metadata(artist="new", title="song"))
+        check(await wait_text("NEW - SONG", 5), "a new track shows its title again")
         # stopping: the pause mark for two seconds, then the face
         await group.stop()
         check(await wait_text("\u23f8", 4), "stopped: the pause mark ⏸")

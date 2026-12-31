@@ -33,14 +33,23 @@ def _load_font():
 FONT = _load_font()
 
 def _layout(text):
-    glyphs = []
-    width = 0
+    chs = []
     for ch in text:
         if ch in ("\ufe0e", "\ufe0f"): continue
         g = FONT.get(ch) or FONT.get(ch.upper()) or FONT.get("?") or FONT.get(" ")
         if not g: continue
-        if glyphs: width += 1
-        glyphs.append((g, width)); width += g[0]
+        chs.append((ch, g))
+    space_w = FONT.get(" ", (2, []))[0]
+    normal = sum(space_w if ch == " " else g[0] for ch, g in chs) + max(0, len(chs) - 1)
+    if normal <= 21: gap, sw = 1, space_w
+    else:
+        compact = sum(1 if ch == " " else g[0] for ch, g in chs)
+        gap, sw = (0, 1) if compact <= 21 else (1, space_w)
+    glyphs = []
+    width = 0
+    for ch, g in chs:
+        if glyphs: width += gap
+        glyphs.append((g, width)); width += sw if ch == " " else g[0]
     return glyphs, width
 
 def _draw(text, shift):
@@ -106,9 +115,10 @@ async def main(e):
     for k in ("clock_display", "clock_brightness", "clock_face", "clock_timers", "clock_12h", "clock_auto_brightness"):
         check(k in by, f"clock entity {k} listed")
     check(isinstance(by.get("matrix_display_uppercase"), SwitchInfo) and isinstance(by.get("matrix_display_assist_replies"), SwitchInfo)
-          and isinstance(by.get("display_text_timeout"), NumberInfo) and isinstance(by.get("matrix_display_text"), TextInfo)
-          and by["matrix_display_text"].max_length == 255,
-          "matrix_display_uppercase, matrix_display_assist_replies, display_text_timeout, matrix_display_text listed")
+          and isinstance(by.get("display_text_timeout"), NumberInfo) and isinstance(by.get("display_scroll_speed"), NumberInfo)
+          and (by["display_scroll_speed"].min_value, by["display_scroll_speed"].max_value) == (1, 20)
+          and isinstance(by.get("matrix_display_text"), TextInfo) and by["matrix_display_text"].max_length == 255,
+          "matrix_display_uppercase, matrix_display_assist_replies, display_text_timeout, display_scroll_speed, matrix_display_text listed")
     check(not any(k in by for k in ("matrix_display", "matrix_display_adaptive_brightness", "matrix_display_brightness", "matrix_display_24_hour_clock")),
           "the migrated matrix_display* entities are not duplicated beside the clock's")
     services = (await c.list_entities_services())[1]
@@ -116,9 +126,11 @@ async def main(e):
     check(svc_txt is not None and [a.name for a in svc_txt.args] == ["text"] and any(s.name == "clock_show" for s in services),
           "actions: matrix_display_text and clock_show")
     await until(lambda: isinstance(ha.last(by["matrix_display_uppercase"].key, SwitchState), bool)
-                and ha.last(by["matrix_display_assist_replies"].key, SwitchState) is not None)
-    check(ha.last(by["matrix_display_uppercase"].key, SwitchState) is True and ha.last(by["matrix_display_assist_replies"].key, SwitchState) is True,
-          "uppercase and Assist replies on by default")
+                and ha.last(by["matrix_display_assist_replies"].key, SwitchState) is not None
+                and ha.last(by["display_scroll_speed"].key, NumberState) is not None)
+    check(ha.last(by["matrix_display_uppercase"].key, SwitchState) is True and ha.last(by["matrix_display_assist_replies"].key, SwitchState) is True
+          and ha.last(by["display_scroll_speed"].key, NumberState) == 6,
+          "uppercase and Assist replies on, scroll speed 6 columns/s by default")
 
     # the face at rest (dashes: no time set), captured for "returns to what showed before" checks
     await asyncio.sleep(0.6)
@@ -127,9 +139,18 @@ async def main(e):
 
     # settings through the signed page: restored settings persist, and the text timeout is the one the APIs use
     b = e.page
-    for name, value in (("display_text_timeout", 4), ("display_uppercase", "off"), ("display_assist_replies", "on")):
+    for name, value in (("display_text_timeout", 4), ("display_uppercase", "off"), ("display_assist_replies", "on"), ("display_scroll_speed", 9)):
         r = b.set(**{name: value})
         check(r.get("applied") == 1 and e.conf().get(name) == str(value), f"{name} saved through the signed page")
+    await until(lambda: ha.last(by["display_scroll_speed"].key, NumberState) == 9)
+    check(ha.last(by["display_scroll_speed"].key, NumberState) == 9, "scroll speed shown in Home Assistant")
+    c.number_command(by["display_scroll_speed"].key, 12)
+    await until(lambda: e.conf().get("display_scroll_speed") == "12" and ha.last(by["display_scroll_speed"].key, NumberState) == 12)
+    check(e.conf().get("display_scroll_speed") == "12" and ha.last(by["display_scroll_speed"].key, NumberState) == 12,
+          "scroll speed changed from Home Assistant")
+    c.number_command(by["display_scroll_speed"].key, 99)
+    await until(lambda: e.conf().get("display_scroll_speed") == "20")
+    check(e.conf().get("display_scroll_speed") == "20", "scroll speed clamped to 20 from Home Assistant")
 
     # /api/display/text: UTF-8 with a symbol (the emoji presentation selector is dropped), and the configured timeout
     text = "Caf\xe9"
@@ -139,6 +160,14 @@ async def main(e):
     check(st == 200 and res == {"queued": True, "timeout": 4}, f"web API: queued with the timeout ({res})")
     check(await wait_text(text), "web API: Café drawn from the glyph map, centred")
     check(await wait_base(base, 6), "web API: after 4 s the face is back")
+    # 21.6°C is 23 columns with the usual gap and 18 compact: shown still rather than scrolling
+    body = json.dumps({"text": "21.6\u00b0C"}).encode()
+    st, _, _ = b.call("POST", "/api/display/text", body)
+    check(st == 200 and await wait_text("21.6\u00b0C"), "web API: 21.6°C fits compactly and is shown")
+    still = [("".join(row)) for row in _draw("21.6\u00b0C", 0)]
+    await asyncio.sleep(0.6)
+    check(_canvas() == still, "21.6°C stays still across 0.6 s (no marquee)")
+    check(await wait_base(base, 6), "web API: the still 21.6°C returns to the face after its 4 s")
     body = json.dumps({"text": "Caf\xe9 \u2601\ufe0f"}).encode()
     st, _, _ = b.call("POST", "/api/display/text", body)
     check(st == 200 and await wait_text("Caf\xe9 \u2601"), "web API: the variation selector is skipped, the line scrolls")
@@ -184,7 +213,7 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Wie ist das Wetter?"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_START, {"text": "Heute ist es sonnig mit 12 Grad."})
-    check(await wait_text("\u2600 12\xb0C", 4), "Assist reply: ☀ 12°C shown")
+    check(await wait_text("\u2600 12\xb0C", 4), "Assist reply: ☀ 12°C fits compactly and is shown")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)

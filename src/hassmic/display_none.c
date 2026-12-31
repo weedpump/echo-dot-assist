@@ -27,6 +27,7 @@ int  display_text_show(const char *utf8, int timeout_s, int uppercase)
     return -1;
 }
 int  display_uppercase(int set) { return set >= 0 ? 0 : 1; }
+int  display_scroll_speed(int set) { return set >= 0 ? 0 : DISPLAY_SCROLL_DEFAULT; }
 void display_music_playing(int source, int on) { (void)source; (void)on; }
 int  display_music_title(int source, const char *artist, const char *title)
 {

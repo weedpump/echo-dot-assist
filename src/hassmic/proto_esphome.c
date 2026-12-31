@@ -201,7 +201,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_BLE_ADV_NAME, KEY_BLE_ADV_SETUP, KEY_BLE_ADV_SVC, KEY_BLE_ADV_SVC_V1,
        /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
        KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
-       KEY_CLOCK_SHOW };
+       KEY_CLOCK_SHOW, KEY_DISPLAY_SCROLL_SPEED };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -752,6 +752,7 @@ static void send_setting(int key)       /* lock held */
     case KEY_DISPLAY_CLOCK_24H: pb_uint(&b, 2, settings_get(settings_find("display_clock_24h"))); send_state(SWITCH_STATE, &b); break;
     case KEY_DISPLAY_UPPERCASE: pb_uint(&b, 2, settings_get(settings_find("display_uppercase"))); send_state(SWITCH_STATE, &b); break;
     case KEY_DISPLAY_ASSIST_REPLIES: pb_uint(&b, 2, settings_get(settings_find("display_assist_replies"))); send_state(SWITCH_STATE, &b); break;
+    case KEY_DISPLAY_SCROLL_SPEED: pb_float(&b, 2, settings_get(settings_find("display_scroll_speed"))); send_state(NUMBER_STATE, &b); break;
     case KEY_BT_OUT_SEARCH: if (ble_present()) { pb_uint(&b, 2, a2dp_out_searching()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT: if (ble_present()) { pb_uint(&b, 2, a2dp_out_enabled()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT_DELAY: if (ble_present()) { pb_float(&b, 2, a2dp_out_delay(-1)); send_state(NUMBER_STATE, &b); } break;
@@ -859,7 +860,7 @@ static void send_light_states(void)     /* lock held */
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
     send_setting(KEY_LIVE_DESIGN);
     send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST);
-    send_setting(KEY_DISPLAY_ON); send_setting(KEY_DISPLAY_ADAPTIVE); send_setting(KEY_DISPLAY_LEVEL); send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_CLOCK_24H); send_setting(KEY_DISPLAY_UPPERCASE); send_setting(KEY_DISPLAY_ASSIST_REPLIES);
+    send_setting(KEY_DISPLAY_ON); send_setting(KEY_DISPLAY_ADAPTIVE); send_setting(KEY_DISPLAY_LEVEL); send_setting(KEY_DISPLAY_TEXT_TIMEOUT); send_setting(KEY_DISPLAY_RENDER_TEXT); send_setting(KEY_DISPLAY_CLOCK_24H); send_setting(KEY_DISPLAY_UPPERCASE); send_setting(KEY_DISPLAY_ASSIST_REPLIES); send_setting(KEY_DISPLAY_SCROLL_SPEED);
 }
 
 static void send_light_entities(void)
@@ -998,6 +999,11 @@ static void send_light_entities(void)
           pb_str(&b, 1, "matrix_display_text"); pb_fixed32(&b, 2, KEY_DISPLAY_RENDER_TEXT);
           pb_str(&b, 5, "Render UTF-8 text on the matrix display for the configured timeout (0: as long as its width needs)"); send_msg(LIST_SERVICE, &b); }
     }
+    if (listed(KEY_DISPLAY_SCROLL_SPEED)) {
+        { PB(b, 160); pb_str(&b, 1, "display_scroll_speed"); pb_fixed32(&b, 2, KEY_DISPLAY_SCROLL_SPEED); pb_str(&b, 3, "Display scroll speed");
+          pb_str(&b, 5, "mdi:format-text"); pb_float(&b, 6, DISPLAY_SCROLL_MIN); pb_float(&b, 7, DISPLAY_SCROLL_MAX); pb_float(&b, 8, 1);
+          pb_uint(&b, 10, 1); pb_str(&b, 11, "cols/s"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
+    }
     /* separate volumes (main.c): the three beside the media player's, which is the music's; no entity category, controls
      * like the media player's volume */
     static const char *const vol_ids[VOL_KINDS] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };
@@ -1047,6 +1053,7 @@ static int listed(int key)
         return settings_find("display_on") != NULL;                 /* retired DisplayD backend (PC tests); clock_* on the Echo */
     case KEY_DISPLAY_TEXT_TIMEOUT: case KEY_DISPLAY_RENDER_TEXT: case KEY_DISPLAY_UPPERCASE: case KEY_DISPLAY_ASSIST_REPLIES:
         return settings_find("display_uppercase") != NULL;          /* display.c's free text, or the DisplayD stand-in */
+    case KEY_DISPLAY_SCROLL_SPEED: return settings_find("display_scroll_speed") != NULL;   /* display.c only */
     case KEY_PRIVACY_ENGAGE: return board.privacy_enable != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
@@ -1512,6 +1519,11 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         char v[8], e[100]; int lo = key == KEY_DISPLAY_TEXT_TIMEOUT ? 0 : 1, hi = key == KEY_DISPLAY_LEVEL ? 100 : 300;
         int n = (int)lroundf(num); snprintf(v, sizeof v, "%d", n < lo ? lo : n > hi ? hi : n);
         settings_set(key == KEY_DISPLAY_LEVEL ? "display_brightness" : "display_text_timeout", v, e, sizeof e); return;
+    }
+    else if (type == NUMBER_COMMAND && key == KEY_DISPLAY_SCROLL_SPEED && listed(key)) {
+        char v[8], e[100];
+        int n = (int)lroundf(num); if (n < DISPLAY_SCROLL_MIN) n = DISPLAY_SCROLL_MIN; else if (n > DISPLAY_SCROLL_MAX) n = DISPLAY_SCROLL_MAX;
+        snprintf(v, sizeof v, "%d", n); settings_set("display_scroll_speed", v, e, sizeof e); return;
     }
     else if (type == NUMBER_COMMAND && key >= KEY_ASSIST_VOLUME && key <= KEY_CALL_VOLUME && listed(key)) {   /* saved, shown: settings.c */
         static const char *const names[] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };

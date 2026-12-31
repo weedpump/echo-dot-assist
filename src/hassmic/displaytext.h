@@ -15,7 +15,6 @@
 #define DISPLAY_TEXT_ROWS 5
 #define DISPLAY_TEXT_MAX 256                 /* bytes of a text as the settings' and the web API's limit: 255 + NUL */
 #define DISPLAY_LINE_MAX 256                 /* one glyph per input byte at the most */
-#define DISPLAY_SCROLL_MS 120                /* one column of the marquee, monotonic */
 #define DISPLAY_SCROLL_GAP 4                 /* empty columns between the text's end and its next copy */
 
 struct display_glyph {
@@ -55,15 +54,18 @@ int display_upper(char *out, size_t outsz, const char *in);
 
 /* Lays TEXT out in F: 0 ok, -1 when the text is not UTF-8, too long or has more glyphs than a line holds.
  * UPPERCASE: display_upper first (manual text passes 0).  Variation selectors U+FE0E/U+FE0F are skipped (the map has
- * one glyph per code point); a glyph the map lacks is tried as its upper case, else drawn as '?' (or a blank). */
+ * one glyph per code point); a glyph the map lacks is tried as its upper case, else drawn as '?' (or a blank).
+ * Spacing: one empty column between glyphs and a two-column space; when that is wider than the 21 columns, a compact
+ * layout (no column between glyphs, a one-column space) is tried, so a line that still fits is shown statically
+ * instead of scrolling.  Only a line too wide for both scrolls. */
 int display_line_build(const struct display_font *f, const char *text, int uppercase, struct display_line *out);
 
 /* Draws LINE into CANVAS (display.c's 5 x 21 picture): centred when it fits (and SHIFT is 0), else the marquee's
  * window SHIFT columns into its cycle (text + DISPLAY_SCROLL_GAP empty columns, starting over). */
 void display_line_draw(const struct display_line *l, int shift, unsigned char canvas[DISPLAY_TEXT_ROWS][DISPLAY_TEXT_COLS]);
 int display_line_scrolls(const struct display_line *l);
-/* How long a text left to the display's own timing stays, from its width: 3 s when it fits, one full pass plus 1 s
- * when it scrolls */
-long long display_line_auto_ms(int width);
+/* How long a text left to the display's own timing stays, from its width: 3 s when it fits, one full pass (MS_PER_COL
+ * a column) when it scrolls */
+long long display_line_auto_ms(int width, int ms_per_col);
 
 #endif

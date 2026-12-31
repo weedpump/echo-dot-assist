@@ -572,6 +572,7 @@ static int started, warned_empty;
  * a newer one replaces it; UNTIL is monotonic ms, 0 until its width gives its time (display_line_auto_ms). */
 static struct display_font font;
 static int uppercase_state = 1;                    /* "display_uppercase" */
+static int scroll_cols = DISPLAY_SCROLL_DEFAULT;    /* "display_scroll_speed": columns a second */
 /* A laid-out line is built once when a text is set (its glyph pointers, positions, width) and drawn from the cache
  * at each marquee step; the redraw loop never lays text out again.  Both the message layer (manual text or Assist)
  * and the music layer keep theirs; their times are on the monotonic clock (ms). */
@@ -580,7 +581,7 @@ static struct msg msg;
 /* Music (display_music_playing/title): the playing source's line, the pause mark after a stop */
 static int music_src, music_valid;                 /* the source showing, and whether it has a title */
 static struct display_line music_line;
-static long long music_start;
+static long long music_start, music_until, music_frozen_at;
 static int pause_valid;
 static long long pause_until;
 static int vol_valid, vol_level;                   /* the level while it changes: 3 s, above text and music */
@@ -619,6 +620,12 @@ static void font_ensure(void)
 }
 
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+static int scroll_ms(void)                               /* a column's time, from the setting; lock held */
+{
+    int s = scroll_cols < DISPLAY_SCROLL_MIN ? DISPLAY_SCROLL_MIN : scroll_cols > DISPLAY_SCROLL_MAX ? DISPLAY_SCROLL_MAX : scroll_cols;
+    return (1000 + s / 2) / s;
+}
+static long long line_auto_ms(int width) { return display_line_auto_ms(width, scroll_ms()); }
 static void poke(void) { poked = 1; pthread_cond_signal(&tick); }      /* lock held */
 
 int display_on(int set)                            /* -1 reads */
@@ -693,6 +700,15 @@ int display_uppercase(int set)
     return set;
 }
 
+int display_scroll_speed(int set)
+{
+    pthread_mutex_lock(&lock);
+    if (set >= 0) { scroll_cols = set < DISPLAY_SCROLL_MIN ? DISPLAY_SCROLL_MIN : set > DISPLAY_SCROLL_MAX ? DISPLAY_SCROLL_MAX : set; poke(); set = 0; }
+    else set = scroll_cols;
+    pthread_mutex_unlock(&lock);
+    return set;
+}
+
 int display_text_valid(const char *text) { return display_utf8_valid(text, NULL); }
 
 int display_text_show(const char *text, int timeout_s, int uppercase)
@@ -711,7 +727,7 @@ int display_text_show(const char *text, int timeout_s, int uppercase)
     memset(&msg, 0, sizeof msg);
     if (show[0]) {
         msg.valid = 1; msg.kind = 1; msg.line = line; msg.start = nowm;
-        msg.until = nowm + (timeout_s ? timeout_s * 1000LL : display_line_auto_ms(line.width));
+        msg.until = nowm + (timeout_s ? timeout_s * 1000LL : line_auto_ms(line.width));
     }
     poke();
     pthread_mutex_unlock(&lock);
@@ -749,7 +765,7 @@ int display_assist_show(const char *text, int timeout_s)
     pthread_mutex_lock(&lock);
     memset(&msg, 0, sizeof msg);
     msg.valid = 1; msg.kind = 2; msg.line = line; msg.start = nowm;
-    msg.until = nowm + (timeout_s ? timeout_s * 1000LL : display_line_auto_ms(line.width));
+    msg.until = nowm + (timeout_s ? timeout_s * 1000LL : line_auto_ms(line.width));
     poke();
     pthread_mutex_unlock(&lock);
     return 0;
@@ -769,9 +785,9 @@ void display_music_playing(int source, int on)
     pthread_mutex_lock(&lock);
     if (on) {
         pause_valid = 0;
-        if (music_src != source) { music_src = source; music_valid = 0; music_start = nowm; }
+        if (music_src != source) { music_src = source; music_valid = 0; music_start = music_until = nowm; music_frozen_at = 0; }
     } else if (music_src == source) {
-        music_src = 0; music_valid = 0;
+        music_src = 0; music_valid = 0; music_until = 0; music_frozen_at = 0;
         pause_valid = 1; pause_until = nowm + 2000;
     }
     poke();
@@ -821,18 +837,18 @@ int display_music_title(int source, const char *artist, const char *title)
         return -1;
     }
     if (clear) {                                         /* no title (or refused): the source's old one clears */
-        music_valid = 0;
+        music_valid = 0; music_until = 0; music_frozen_at = 0;
         poke();
         pthread_mutex_unlock(&lock);
         return n < 0 && title && *title ? -1 : 0;
     }
     if (n < 0) {
-        music_valid = 0;
+        music_valid = 0; music_until = 0; music_frozen_at = 0;
         poke();
         pthread_mutex_unlock(&lock);
         return -1;
     }
-    music_valid = 1; music_line = line; music_start = nowm; pause_valid = 0;
+    music_valid = 1; music_line = line; music_start = nowm; music_until = nowm + line_auto_ms(line.width); music_frozen_at = 0; pause_valid = 0;
     poke();
     pthread_mutex_unlock(&lock);
     return 0;
@@ -874,6 +890,16 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
     int kind = 0;
     long long nowm = mono_ms();
     compose_wake = 0;
+    /* A title shows for one pass; while a layer above it (timer, hold, volume) hides it, its time stands still so it
+     * finishes its pass visibly when the layer below returns.  A new title or a stop starts it anew. */
+    int above_music = (timers_state && (tr->ringing || (tr->running && tr->left < TIMER_SHOWN_MS)))
+                      || (held_n && nowm < hold_until) || (vol_valid && nowm < vol_until);
+    if (above_music) {
+        if (music_valid && !music_frozen_at && nowm < music_until) music_frozen_at = nowm;
+    } else if (music_valid && music_frozen_at) {
+        long long d = nowm - music_frozen_at;
+        music_start += d; music_until += d; music_frozen_at = 0;
+    }
     if (timers_state && tr->ringing) {
         countdown(0, dots); kind = 1;
         for (int c = 0; c < 3; c++) for (int s = 0; s < 36; s++) if (dots[c][s]) dots[c][s] = (unsigned char)(tr->ringing - 1);
@@ -891,24 +917,29 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
     } else if (msg.valid && nowm < msg.until) {
         memset(canvas, 0, sizeof canvas);
         long long next = msg.until;
+        int ms = scroll_ms();
         if (display_line_scrolls(&msg.line)) {
-            long long k = (nowm - msg.start) / DISPLAY_SCROLL_MS;
+            long long k = (nowm - msg.start) / ms;
             display_line_draw(&msg.line, (int)k, canvas);
             kind = 1;
-            long long step = msg.start + (k + 1) * DISPLAY_SCROLL_MS;
+            long long step = msg.start + (k + 1) * ms;
             if (step < next) next = step;
         } else display_line_draw(&msg.line, 0, canvas);
         canvas_dots(dots);
         compose_wake = next;
-    } else if (music_valid) {
+    } else if (music_valid && nowm < music_until) {
         memset(canvas, 0, sizeof canvas);
+        long long next = music_until;
+        int ms = scroll_ms();
         if (display_line_scrolls(&music_line)) {
-            long long k = (nowm - music_start) / DISPLAY_SCROLL_MS;
+            long long k = (nowm - music_start) / ms;
             display_line_draw(&music_line, (int)k, canvas);
             kind = 1;
-            compose_wake = music_start + (k + 1) * DISPLAY_SCROLL_MS;
+            long long step = music_start + (k + 1) * ms;
+            if (step < next) next = step;
         } else display_line_draw(&music_line, 0, canvas);
         canvas_dots(dots);
+        compose_wake = next;
     } else if (pause_valid && nowm < pause_until) {
         struct display_line line;
         memset(canvas, 0, sizeof canvas);
@@ -917,6 +948,7 @@ static int compose(struct tm *tm, time_t now, const struct timers *tr, unsigned 
         compose_wake = pause_until;
     } else {
         if (vol_valid) vol_valid = 0;                        /* the volume's three seconds are over */
+        if (music_valid) { music_valid = 0; music_frozen_at = 0; }   /* the title's one pass is over; the face returns */
         msg.valid = 0;
         if (pause_valid) pause_valid = 0;                    /* the pause mark's two seconds are over */
         held_n = 0;                                          /* the hold is over */
